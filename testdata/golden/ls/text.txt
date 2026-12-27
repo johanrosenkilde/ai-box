@@ -1,0 +1,4 @@
+11111111  busy     claude  default  /Users/test/code/x  busy one
+22222222  1h       claude  default  /Users/test/code/x  stale one
+33333333  3d       claude  default  /Users/test/code/x  stopped one
+44444444  unknown  claude           -                   (stealth)

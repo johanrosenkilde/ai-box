@@ -22,6 +22,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/policy"
 	"github.com/johanrosenkilde/ai-box/internal/report"
+	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
 // ErrUsage marks launch errors that are caused by the request itself.
@@ -90,6 +91,8 @@ type launch struct {
 	secrets map[string]string
 	isNew   bool
 	started bool
+	contrib harness.Contribution
+	poller  *status.Poller
 }
 
 func (l *Launcher) profile(flag string) (*config.Resolved, harness.Adapter, error) {
@@ -270,6 +273,9 @@ func path(parts ...string) string { return strings.Join(parts, "/") }
 
 // sweepContainers removes containers of boxes that no launcher holds.
 func (l *Launcher) sweepContainers(ctx context.Context) {
+	if err := status.Sweep(l.Store, time.Now()); err != nil {
+		l.warnf("cleaning stale status files: %v", err)
+	}
 	cs, err := l.Docker.List(ctx, map[string]string{LabelBox: ""})
 	if err != nil {
 		l.warnf("listing containers: %v", err)
@@ -408,7 +414,10 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 	}
 
 	adapterEnv := ln.adapter.Env(lc)
-	command := ln.adapter.Command(lc)
+	for k, v := range ln.contrib.Env {
+		adapterEnv[k] = v
+	}
+	command := withHookArgs(ln.adapter.Command(lc), ln.contrib.Args)
 
 	spec, err := BuildSpec(Input{
 		Box: b, Profile: ln.prof, Policy: ln.pol, Image: res.Tag, Mounts: mounts,

@@ -53,6 +53,21 @@ type LaunchContext struct {
 	Host   HostInfo
 }
 
+// BoxHookDir is where the generated files of a Contribution appear in the
+// container, read-only.
+const BoxHookDir = "/run/ai-box/harness"
+
+// Contribution is what a harness adds to a launch so that it reports its
+// status.
+type Contribution struct {
+	// Args are inserted after the harness command name.
+	Args []string
+	Env  map[string]string
+	// Files are written to the run folder and mounted read-only at
+	// BoxHookDir. The key is the file name.
+	Files map[string][]byte
+}
+
 // Session identifies the conversation of a box.
 type Session struct {
 	ID    string
@@ -88,6 +103,10 @@ type Adapter interface {
 	// Launch
 	Command(lc LaunchContext) []string
 	Env(lc LaunchContext) map[string]string
+
+	// StatusHooks adds what the harness needs to call ai-box-status when it
+	// starts and stops working.
+	StatusHooks(lc LaunchContext) (Contribution, error)
 
 	// Sessions. Session returns ok=false when the box has no conversation yet.
 	Session(stateDir string) (Session, bool, error)

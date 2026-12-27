@@ -52,6 +52,8 @@ type Box struct {
 	HarnessArgs  []string      `json:"harness_args"`
 	SessionID    string        `json:"session_id"`
 	ImportedFrom *ImportedFrom `json:"imported_from"`
+	// Stealth is set only in the minimal entry of a running stealth box.
+	Stealth bool `json:"stealth,omitempty"`
 }
 
 // Running is the content of running.json.

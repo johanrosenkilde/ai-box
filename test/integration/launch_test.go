@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
@@ -18,6 +19,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
+	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
 type fakeRig struct {
@@ -115,5 +117,43 @@ func TestFakeHarnessNewExitResume(t *testing.T) {
 	}
 	if info.Size() == 0 {
 		t.Error("empty transcript")
+	}
+}
+
+func TestStatusFileFollowsTheHarnessAndEndsStopped(t *testing.T) {
+	f := newFakeRig(t, "[profiles.default.env]\nFAKE_BUSY = \"4\"\n")
+	seen := map[string]bool{}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			all, _ := f.l.Store.List()
+			if len(all) != 1 {
+				continue
+			}
+			if st, ok, _ := status.Read(f.l.Store.StatusDir(all[0].ID)); ok {
+				seen[st.State] = true
+			}
+		}
+	}()
+	code, err := f.l.New(context.Background(), launch.NewRequest{})
+	close(done)
+	<-finished
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v\n%s", code, err, f.stderr)
+	}
+	if !seen[status.Busy] || !seen[status.Idle] {
+		t.Errorf("states seen while running: %v", seen)
+	}
+	b := f.onlyBox(t)
+	st, _, _ := status.Read(f.l.Store.StatusDir(b.ID))
+	if st.State != status.Stopped {
+		t.Errorf("final status = %+v", st)
 	}
 }

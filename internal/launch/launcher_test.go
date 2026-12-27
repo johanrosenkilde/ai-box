@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
@@ -16,6 +17,7 @@ import (
 	_ "github.com/johanrosenkilde/ai-box/internal/harness/fake"
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
+	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
 type rig struct {
@@ -199,5 +201,83 @@ func TestResumeProfileMustKeepTheHarness(t *testing.T) {
 	_, err := r.l.Resume(context.Background(), ResumeRequest{Box: b.ID, Profile: "other"})
 	if err == nil || !strings.Contains(err.Error(), "harness") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStatusFileIsStoppedAfterEveryKindOfExit(t *testing.T) {
+	cases := []struct {
+		name   string
+		exit   int
+		cancel bool
+	}{{"normal", 0, false}, {"error", 9, false}, {"cancelled", 0, true}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, "")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var during status.Status
+			r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+				b := r.onlyBox(t)
+				during, _, _ = status.Read(r.l.Store.StatusDir(b.ID))
+				if tc.cancel {
+					cancel()
+					return -1, c.Err()
+				}
+				return tc.exit, nil
+			}
+			r.l.New(ctx, NewRequest{})
+			b := r.onlyBox(t)
+			if during.State != status.Idle {
+				t.Errorf("status while running = %+v", during)
+			}
+			st, ok, err := status.Read(r.l.Store.StatusDir(b.ID))
+			if err != nil || !ok || st.State != status.Stopped {
+				t.Fatalf("status after exit = %+v ok=%v err=%v", st, ok, err)
+			}
+			if st.Session != b.SessionID {
+				t.Errorf("session = %q", st.Session)
+			}
+		})
+	}
+}
+
+func TestStatusMountAndHookEnvReachTheContainer(t *testing.T) {
+	r := newRig(t, "")
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	b := r.onlyBox(t)
+	args := strings.Join(r.fake.CallsTo("Run")[0].Args, " ")
+	if !strings.Contains(args, "source="+r.l.Store.StatusDir(b.ID)+",target=/run/ai-box/status") {
+		t.Errorf("no status mount in %s", args)
+	}
+	if !strings.Contains(args, "-e FAKE_STATUS_HOOKS") || !strings.Contains(args, "-e AI_BOX_SESSION") {
+		t.Errorf("no hook env in %s", args)
+	}
+}
+
+func TestPollUpdatesStatusAndLastActive(t *testing.T) {
+	r := newRig(t, "")
+	ticks := make(chan time.Time)
+	r.l.Status.Tick = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	var during status.Status
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		b := r.onlyBox(t)
+		before := b.LastActiveAt
+		time.Sleep(10 * time.Millisecond)
+		os.WriteFile(filepath.Join(r.l.Store.StateDir(b.ID), ".fake", "status"), []byte("busy\n"), 0o644)
+		ticks <- time.Now()
+		ticks <- time.Now() // returns once the first poll is done
+		during, _, _ = status.Read(r.l.Store.StatusDir(b.ID))
+		if !r.onlyBox(t).LastActiveAt.After(before) {
+			t.Errorf("last_active_at did not change on the state change")
+		}
+		return 0, nil
+	}
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if during.State != status.Busy {
+		t.Fatalf("status = %+v", during)
 	}
 }

@@ -183,3 +183,14 @@ func TestLatestVersion(t *testing.T) {
 		t.Fatalf("expected an error for a 404")
 	}
 }
+
+func TestStatusHooksSettingsGolden(t *testing.T) {
+	c, err := (&Adapter{}).StatusHooks(harness.LaunchContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.Args, " "); got != "--settings /run/ai-box/harness/settings.json" {
+		t.Errorf("args = %s", got)
+	}
+	testutil.Golden(t, "claude/status-hooks-settings.json", string(c.Files["settings.json"]), nil)
+}

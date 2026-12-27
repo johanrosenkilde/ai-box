@@ -37,7 +37,7 @@ func TestClaudeCodeHasSessionFlags(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v\n%s", code, err, out.String())
 	}
-	for _, flag := range []string{"--session-id", "--resume", "--dangerously-skip-permissions"} {
+	for _, flag := range []string{"--session-id", "--resume", "--dangerously-skip-permissions", "--settings"} {
 		if !strings.Contains(out.String(), flag) {
 			t.Errorf("claude --help does not mention %s", flag)
 		}

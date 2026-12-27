@@ -333,3 +333,43 @@ func writeFileAtomic(path string, data []byte) error {
 	}
 	return nil
 }
+
+// StatusDir is the folder of a box's status file. It is mounted into the
+// container, because a rename onto a file that is mounted by itself fails.
+func (s *Store) StatusDir(id string) string { return filepath.Join(s.Dir(id), "status") }
+
+// stealthEntry is the whole content of the box.json of a running stealth box.
+type stealthEntry struct {
+	Schema    int       `json:"schema"`
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	Harness   string    `json:"harness"`
+	Stealth   bool      `json:"stealth"`
+}
+
+// CreateStealthEntry makes the minimal entry that lets other programs see a
+// running stealth box and its status. It holds the ID, the harness and the
+// start time, and nothing else about the box.
+func (s *Store) CreateStealthEntry(id, harness string) error {
+	if !validID(id) {
+		return ErrBoxIDInvalid
+	}
+	if err := os.MkdirAll(s.StatusDir(id), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(stealthEntry{
+		Schema: CurrentSchema, ID: id, CreatedAt: s.now(), Harness: harness, Stealth: true,
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(s.Dir(id), "box.json"), append(data, '\n'))
+}
+
+// RemoveStealthEntry removes the whole folder of a stealth box.
+func (s *Store) RemoveStealthEntry(id string) error {
+	if !validID(id) {
+		return ErrNotFound
+	}
+	return os.RemoveAll(s.Dir(id))
+}

@@ -262,7 +262,15 @@ reported as `stopped`; otherwise ai-box reports `state`. Any ai-box command
 that finds a status other than `stopped` for a box whose lock is free
 rewrites the file to `stopped`, so stale files don't linger.
 
-Stealth boxes write no status file, because they record nothing on the host.
+A running stealth box has a minimal entry so that other programs can see it
+and its status: `boxes/<id>/box.json` holds only `schema`, `id`, `created_at`
+(the start time), `harness` and `stealth: true`, and `status/status.json`
+follows the same schema and heartbeat rules as for other boxes. The entry has
+no primary folder, title, mounts or session. The launcher removes the whole
+`boxes/<id>/` folder when the box exits, however it exits. The sweep removes
+the folder of a stealth box whose lock is free, which covers a crashed
+launcher. `ai-box ls` shows running stealth boxes and never lists stopped
+ones.
 
 ## 4. Configuration
 
@@ -584,9 +592,9 @@ prompt asset, and a contract test with fixtures (section 15.3).
 - **Status hooks**: the host `settings.json` is mounted read-only, so the hooks
   come from a generated settings file in the run folder, passed with
   `--settings`. `UserPromptSubmit` runs `ai-box-status busy`; `Stop` and
-  `SessionStart` run `ai-box-status idle`. If `--settings` turns out not to
-  merge hooks with the user's settings, the harness layer installs them as
-  managed settings in the image instead.
+  `SessionStart` run `ai-box-status idle`. Claude Code runs these hooks in
+  addition to the hooks of the user's `settings.json` (checked by an
+  integration test).
 - **Relocate**: moves the transcript and its sidecar folder from
   `projects/<encoded oldBox>/` to `projects/<encoded newBox>/`, and the
   memory folder with them. It refuses when the target already holds a
@@ -631,7 +639,9 @@ or a missing path is an error. A blank box's primary folder is at
   profile mount with a `file` source reads from the host, so the launch fails
   with an error that mentions the profile and the mount target. This check
   comes before the check that the file exists.
-- `--stealth` mounts the primary folder read-only, writes no `box.json`, and
+- `--stealth` mounts the primary folder read-only, records nothing about the
+  box once it has exited (while it runs, only the minimal entry of
+  section 3.4 exists), and
   gives no GitHub token unless the profile sets `GITHUB_TOKEN`. Harness state,
   and the working folder of a blank stealth box, live in a Docker volume
   `ai-box-stealth-<id>` labelled `ai-box.box=<id>`, `ai-box.stealth=1` and
@@ -661,7 +671,8 @@ host folders, so the checks don't apply to them.
 | **Blank** | Empty working folder under `boxes/<id>/work`, kept and resumable. A profile `file` mount is an error. | Empty working folder in the stealth volume. Only harness config and explicit mounts reach the host. Nothing recorded. |
 
 Stealth needs a box ID for the container and volume names, but the box is
-never stored. At startup, ai-box removes stealth containers and stealth
+never stored beyond its minimal running entry. The launcher takes the box
+lock before it creates the entry, so the sweep doesn't remove a new entry. At startup, ai-box removes stealth containers and stealth
 volumes whose launcher is gone, for example after a crash or reboot.
 
 A stealth box still leaves these traces on the host: Docker's disk while the
@@ -777,7 +788,7 @@ ai-box rm BOX...
   the current folder; Tab switches to all boxes. `--last` resumes the most
   recently active box of the current folder without asking. A resume uses the
   box's recorded mounts, wherever it is run from.
-- `ls` lists boxes, newest activity first: short ID, age or the harness
+- `ls` lists boxes (and running stealth boxes), newest activity first: short ID, age or the harness
   status (`busy`, `idle`), harness, profile, primary folder and title. By
   default it shows the last 50 boxes; `-a` shows all. `--json` prints one JSON
   object per line, with the box properties plus `running` and `state` as

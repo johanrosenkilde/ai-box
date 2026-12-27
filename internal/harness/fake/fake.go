@@ -163,3 +163,8 @@ func (*Adapter) Status(stateDir string) (harness.Status, error) {
 }
 
 func (*Adapter) Relocate(stateDir, oldBox, newBox string) error { return nil }
+
+// StatusHooks makes the fake harness script call ai-box-status.
+func (*Adapter) StatusHooks(harness.LaunchContext) (harness.Contribution, error) {
+	return harness.Contribution{Env: map[string]string{"FAKE_STATUS_HOOKS": "1"}}, nil
+}

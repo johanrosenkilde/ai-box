@@ -111,3 +111,25 @@ func (*Adapter) Env(lc harness.LaunchContext) map[string]string {
 func (*Adapter) Relocate(stateDir, oldBox, newBox string) error {
 	return errors.New("claude: relocating sessions is not implemented yet")
 }
+
+// StatusHooks generates a settings file whose hooks call ai-box-status. The
+// file is passed with --settings, because the host's settings.json is mounted
+// read-only.
+func (*Adapter) StatusHooks(lc harness.LaunchContext) (harness.Contribution, error) {
+	hook := func(state string) []any {
+		return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "ai-box-status " + state}}}}
+	}
+	settings := map[string]any{"hooks": map[string]any{
+		"UserPromptSubmit": hook("busy"),
+		"Stop":             hook("idle"),
+		"SessionStart":     hook("idle"),
+	}}
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return harness.Contribution{}, err
+	}
+	return harness.Contribution{
+		Args:  []string{"--settings", harness.BoxHookDir + "/settings.json"},
+		Files: map[string][]byte{"settings.json": append(data, '\n')},
+	}, nil
+}

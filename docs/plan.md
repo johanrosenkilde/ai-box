@@ -270,13 +270,16 @@ Tests:
 - `ai-box ls --json` golden output for a running box with a fresh `checked`,
   a running box with a stale `checked`, and a stopped box.
 - Claude adapter: golden generated settings file.
+- Stealth entry (design section 3.4): the entry holds only the documented
+  fields while the box runs, the launcher removes the folder on exit, and the
+  sweep removes the folder of a stealth box whose lock is free. `ai-box ls`
+  lists a running stealth box and never a stopped one.
 - Integration (fake harness): the status file changes from `busy` to `idle`
   inside a real container, and is `stopped` after exit.
 
-Before writing the Claude hooks, check in a real run that `--settings` adds
-hooks without replacing the user's mounted `settings.json`. If it replaces
-them, use managed settings in the image (design section 6.2) and note this
-in the commit message.
+An integration test checks that `--settings` adds hooks without replacing
+the user's `settings.json` (it runs `claude -p` without credentials, which
+stops after the SessionStart hooks).
 
 Done: tests pass. A manual run of a real Claude box shows `busy` while it
 works, `idle` after the reply, and `idle` after Esc within five seconds.
@@ -373,6 +376,10 @@ adapter).
 `mount.Plan` already rewrites the state mounts into the stealth volume with
 `volume-subpath`. This milestone creates the volume and fills it with the
 initial harness state before the first run.
+
+The launcher takes the box lock, then creates the minimal stealth entry
+(`Store.CreateStealthEntry`), writes the status file through the same poll as
+other boxes, and removes the entry on exit with `Store.RemoveStealthEntry`.
 
 Tests (fake runner): the launcher creates the volume with the box ID label
 and fills it before the first `Run`; an F1 restart reuses the same volume and resumes the

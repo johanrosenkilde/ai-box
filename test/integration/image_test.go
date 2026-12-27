@@ -111,3 +111,22 @@ func TestClaudeImageOnAlpineBase(t *testing.T) {
 	}
 	runIn(t, r, res.Tag, 1234, 5678, "sudo", "-n", "true")
 }
+
+// TestClaudeSettingsFlagAddsHooks checks that hooks from --settings run in
+// addition to the hooks of the user's settings.json. The run has no
+// credentials, so Claude Code stops at the login error after its SessionStart
+// hooks have run.
+func TestClaudeSettingsFlagAddsHooks(t *testing.T) {
+	r := requireDocker(t)
+	res := ensureImage(t, r, &claude.Adapter{}, "")
+	hook := func(file string) string {
+		return `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch ` + file + `"}]}]}}`
+	}
+	script := "mkdir -p ~/.claude && cat > ~/.claude/settings.json <<'EOF'\n" + hook("/tmp/hook-user") + "\nEOF\n" +
+		"cat > /tmp/extra.json <<'EOF'\n" + hook("/tmp/hook-extra") + "\nEOF\n" +
+		"timeout 120 claude -p hi --settings /tmp/extra.json >/dev/null 2>&1; ls /tmp/hook-* 2>&1"
+	got := runIn(t, r, res.Tag, 501, 20, "bash", "-c", script)
+	if !strings.Contains(got, "/tmp/hook-user") || !strings.Contains(got, "/tmp/hook-extra") {
+		t.Fatalf("hooks that ran: %q", got)
+	}
+}
