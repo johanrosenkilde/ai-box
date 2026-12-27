@@ -333,7 +333,7 @@ Tests (fake runner): the launcher creates the volume with the box ID label
 before the first `Run`; an F1 restart reuses the same volume and resumes the
 same session; the volume is removed after a normal exit, an error exit and a
 cancelled context; the startup sweep removes a labelled volume whose launcher
-is gone and keeps one whose launcher holds its lock.
+is gone and keeps one whose launcher process is alive.
 Tests: script test that a stealth run leaves the data folder unchanged;
 integration: writes to the primary folder fail inside the container, the
 container is gone after the launcher is killed and a new launcher starts.
