@@ -112,7 +112,7 @@ Each milestone lists what to build, the tests to write, and when it is done.
 
 ### M0. Skeleton
 
-Build: `go.mod` (module `github.com/jsrn/ai-box`, Go 1.23 or later),
+Build: `go.mod` (module `github.com/johanrosenkilde/ai-box`, Go 1.23 or later),
 `cmd/ai-box/main.go` with a cobra root command that prints usage,
 `scripts/check.sh`, `internal/paths` with the `AI_BOX_*` overrides.
 
