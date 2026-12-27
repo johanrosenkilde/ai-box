@@ -490,8 +490,8 @@ or a missing path is an error. A blank box's primary folder is at
 - `--stealth` mounts the primary folder read-only, writes no `box.json`, and
   gives no GitHub token unless the profile sets `GITHUB_TOKEN`. Harness state,
   and the working folder of a blank stealth box, live in a Docker volume
-  `ai-box-stealth-<id>` labelled `ai-box.box=<id>` and `ai-box.stealth=1`. The
-  volume survives F1 restarts, so a restart continues the same conversation.
+  `ai-box-stealth-<id>` labelled `ai-box.box=<id>`, `ai-box.stealth=1` and
+  `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart continues the same conversation.
   A profile mount with mode `rw` writes to the host, so the launch fails with
   an error. The launcher removes the container and the volume when the box
   exits, however it exits, and the box can't be resumed. Telemetry and error
