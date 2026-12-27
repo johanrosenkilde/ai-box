@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"iter"
 	"sort"
 	"sync"
@@ -28,8 +29,12 @@ type HostInfo struct {
 
 // ImageLayer describes the Dockerfile layer that installs a harness.
 type ImageLayer struct {
-	// Dockerfile is the path of the Dockerfile in the embedded assets.
+	// Dockerfile is the path of the Dockerfile, relative to FS, or to the
+	// embedded assets when FS is nil.
 	Dockerfile string
+	// FS holds the layer's own files. It is nil for layers that live in the
+	// embedded assets.
+	FS fs.FS
 	// Args are the build arguments, for example the harness version.
 	Args map[string]string
 }

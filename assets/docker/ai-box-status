@@ -1,0 +1,39 @@
+#!/bin/bash
+# ai-box-status busy|idle: records what the harness is doing in the status
+# file that ai-box shows to other programs. The file is replaced by a rename
+# of a temporary file, and "since" changes only when the state changes.
+set -eu
+
+state=${1:-}
+case "$state" in
+busy | idle) ;;
+*)
+	echo "usage: ai-box-status busy|idle" >&2
+	exit 2
+	;;
+esac
+
+dir=${AI_BOX_STATUS_DIR:-/run/ai-box/status}
+file=$dir/status.json
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+field() {
+	sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$file" 2>/dev/null | head -n 1
+}
+
+since=$now
+if [ -f "$file" ] && [ "$(field state)" = "$state" ]; then
+	since=$(field since)
+	[ -n "$since" ] || since=$now
+fi
+
+tmp=$dir/.status.json.$$
+cat > "$tmp" <<JSON
+{
+  "state": "$state",
+  "since": "$since",
+  "checked": "$now",
+  "session": "${AI_BOX_SESSION:-}"
+}
+JSON
+mv -f "$tmp" "$file"
