@@ -1,0 +1,6 @@
+broken  invalid: profile "broken": unknown key "bogus"
+default (default)  harness=claude  env=ANTHROPIC_API_KEY  mounts=/home/user/.npmrc  keys=forward_env,prompt
+docker  harness=claude  extends=default  keys=docker_run_args,privileged
+imaging  harness=claude  extends=default  keys=custom_dockerfile
+lost  invalid: profile "lost" extends missing profile "missing"
+pi  harness=pi  extends=default
