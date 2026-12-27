@@ -16,6 +16,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
@@ -45,6 +46,12 @@ type Launcher struct {
 	Stdout, Stderr io.Writer
 	// TTY is true when the container should get a terminal.
 	TTY bool
+
+	// GitHub provides tokens. When nil, no token is given.
+	GitHub github.TokenProvider
+	// Git runs git on the host in dir and returns its output. The default
+	// runs the git command.
+	Git func(ctx context.Context, dir string, args ...string) (string, error)
 
 	// Hooks for the parts of a launch that run alongside the container.
 	Status StatusOptions

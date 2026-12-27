@@ -11,6 +11,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
@@ -153,6 +154,7 @@ func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
 		Host: harness.HostInfo{
 			Home: home, UID: os.Getuid(), GID: os.Getgid(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		},
+		GitHub:  github.GH{},
 		HostEnv: hostEnv,
 		Cwd:     cwd,
 		Stdin:   cmd.InOrStdin(),

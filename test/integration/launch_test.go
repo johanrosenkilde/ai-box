@@ -14,8 +14,10 @@ import (
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
+	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
-	_ "github.com/johanrosenkilde/ai-box/internal/harness/fake"
+	fakeadapter "github.com/johanrosenkilde/ai-box/internal/harness/fake"
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
@@ -155,5 +157,39 @@ func TestStatusFileFollowsTheHarnessAndEndsStopped(t *testing.T) {
 	st, _, _ := status.Read(f.l.Store.StatusDir(b.ID))
 	if st.State != status.Stopped {
 		t.Errorf("final status = %+v", st)
+	}
+}
+
+func TestGitCredentialHelperIsForGitHubOnly(t *testing.T) {
+	r := requireDocker(t)
+	alpine, _ := filepath.Abs("testdata/alpine-base.Dockerfile")
+	res := ensureImage(t, r, &fakeadapter.Adapter{}, alpine)
+	dir := t.TempDir()
+	dir, _ = filepath.EvalSymlinks(dir)
+	if err := github.WriteFiles(dir, github.Token{Value: "ghp_integration"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) (string, int) {
+		var out bytes.Buffer
+		code, err := r.Run(context.Background(), docker.RunSpec{Args: []string{
+			"run", "--rm", "-e", "AI_BOX_UID=1234", "-e", "AI_BOX_GID=5678",
+			"-e", "GIT_CONFIG_GLOBAL=" + github.GitConfigPath,
+			"--mount", "type=bind,source=" + dir + ",target=" + github.BoxDir + ",readonly",
+			res.Tag, "sh", "-c", script,
+		}}, docker.IO{Out: &out, Err: &out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out.String()), code
+	}
+	if out, _ := run("git config --get-urlmatch credential.helper https://example.com"); out != "" {
+		t.Errorf("helper for example.com: %q", out)
+	}
+	if out, code := run("git config --get-urlmatch credential.helper https://github.com"); out == "" || code != 0 {
+		t.Errorf("no helper for github.com: %q (%d)", out, code)
+	}
+	out, _ := run("printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill")
+	if !strings.Contains(out, "password=ghp_integration") {
+		t.Errorf("credential fill: %q", out)
 	}
 }

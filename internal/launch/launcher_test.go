@@ -13,10 +13,12 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	_ "github.com/johanrosenkilde/ai-box/internal/harness/fake"
 	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
+	"github.com/johanrosenkilde/ai-box/internal/policy"
 	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
@@ -51,6 +53,9 @@ func newRig(t *testing.T, configToml string) *rig {
 		Host:    harness.HostInfo{Home: filepath.Join(root, "home"), UID: 501, GID: 20},
 		HostEnv: map[string]string{"TERM": "xterm", "SECRET_HOST_VAR": "nope"},
 		Cwd:     proj, Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: stderr,
+	}
+	l.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		return "", errors.New("git is not available in tests")
 	}
 	return &rig{l: l, fake: fake, stderr: stderr, proj: proj, p: p}
 }
@@ -317,5 +322,146 @@ func TestPromptIsComposedAndMounted(t *testing.T) {
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "target=/home/user/notes/style.md,readonly") {
 		t.Errorf("imported file is not mounted: %s", joined)
+	}
+}
+
+type countingProvider struct {
+	calls int
+	reqs  []github.TokenRequest
+}
+
+func (p *countingProvider) Token(_ context.Context, req github.TokenRequest) (github.Token, bool, error) {
+	p.calls++
+	p.reqs = append(p.reqs, req)
+	return github.Token{Value: "ghp_testtoken"}, true, nil
+}
+
+func hasEnv(s docker.RunSpec, kv string) bool {
+	for _, e := range s.Env {
+		if e == kv {
+			return true
+		}
+	}
+	return false
+}
+
+func envNames(s docker.RunSpec) string {
+	var names []string
+	for _, e := range s.Env {
+		names = append(names, strings.SplitN(e, "=", 2)[0])
+	}
+	return strings.Join(names, " ")
+}
+
+func TestOnlyNamedHostVariablesAreForwarded(t *testing.T) {
+	r := newRig(t, "[profiles.default]\nharness = \"fake\"\nforward_env = [\"EXTRA_*\"]\n")
+	r.l.HostEnv["EXTRA_ONE"] = "1"
+	r.l.HostEnv["OTHER"] = "2"
+	var spec docker.RunSpec
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) { spec = s; return 0, nil }
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasEnv(spec, "TERM=xterm") || !hasEnv(spec, "EXTRA_ONE=1") {
+		t.Errorf("env names: %s", envNames(spec))
+	}
+	if hasEnv(spec, "SECRET_HOST_VAR=nope") || hasEnv(spec, "OTHER=2") {
+		t.Errorf("unlisted variable reached the container: %s", envNames(spec))
+	}
+}
+
+func TestGitIdentityComesFromTheHost(t *testing.T) {
+	r := newRig(t, "")
+	r.l.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		switch args[len(args)-1] {
+		case "user.name":
+			return "Test User", nil
+		case "user.email":
+			return "test@example.com", nil
+		}
+		return "", errors.New("no")
+	}
+	var spec docker.RunSpec
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) { spec = s; return 0, nil }
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range []string{"GIT_AUTHOR_NAME=Test User", "GIT_COMMITTER_NAME=Test User", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_EMAIL=test@example.com"} {
+		if !hasEnv(spec, kv) {
+			t.Errorf("missing %s in %s", kv, envNames(spec))
+		}
+	}
+}
+
+func TestGitHubTokenFromProvider(t *testing.T) {
+	r := newRig(t, "")
+	prov := &countingProvider{}
+	r.l.GitHub = prov
+	r.l.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "remote" && dir == r.proj {
+			return "git@github.com:owner/repo.git", nil
+		}
+		return "", errors.New("no")
+	}
+	var spec docker.RunSpec
+	var gitconfig, token []byte
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		spec = s
+		for _, a := range s.Args {
+			if strings.Contains(a, "target=/run/ai-box/github") {
+				dir := strings.Split(strings.Split(a, "source=")[1], ",")[0]
+				gitconfig, _ = os.ReadFile(filepath.Join(dir, "gitconfig"))
+				token, _ = os.ReadFile(filepath.Join(dir, "token"))
+			}
+		}
+		return 0, nil
+	}
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if prov.calls != 1 || len(prov.reqs[0].Repos) != 1 || prov.reqs[0].Repos[0] != "owner/repo" {
+		t.Fatalf("provider requests: %+v", prov.reqs)
+	}
+	if !hasEnv(spec, "GITHUB_TOKEN=ghp_testtoken") || !hasEnv(spec, "GIT_CONFIG_GLOBAL=/run/ai-box/github/gitconfig") {
+		t.Errorf("env names: %s", envNames(spec))
+	}
+	if string(token) != "ghp_testtoken" || !strings.Contains(string(gitconfig), `credential "https://github.com"`) {
+		t.Errorf("token=%q gitconfig=%q", token, gitconfig)
+	}
+	if strings.Contains(strings.Join(spec.Args, " "), "ghp_testtoken") {
+		t.Error("the token is in the docker argv")
+	}
+}
+
+func TestProviderIsSkippedWhenProfileSetsGitHubToken(t *testing.T) {
+	r := newRig(t, "[profiles.default]\nharness = \"fake\"\n[profiles.default.env]\nGITHUB_TOKEN = \"from-profile\"\n")
+	prov := &countingProvider{}
+	r.l.GitHub = prov
+	var spec docker.RunSpec
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) { spec = s; return 0, nil }
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if prov.calls != 0 {
+		t.Error("the provider was asked")
+	}
+	if !hasEnv(spec, "GITHUB_TOKEN=from-profile") {
+		t.Errorf("env names: %s", envNames(spec))
+	}
+}
+
+func TestStealthGetsNoProviderToken(t *testing.T) {
+	r := newRig(t, "")
+	prov := &countingProvider{}
+	r.l.GitHub = prov
+	ln := &launch{
+		b:       &box.Box{ID: "11111111-1111-4111-8111-111111111111"},
+		prof:    &config.Resolved{Env: map[string]config.Entry{}},
+		pol:     policy.Policy{Stealth: true},
+		secrets: map[string]string{},
+	}
+	ms, env, err := r.l.githubFiles(context.Background(), ln, harness.LaunchContext{RunDir: t.TempDir()}, nil)
+	if err != nil || len(ms) != 0 || len(env) != 0 || prov.calls != 0 {
+		t.Fatalf("mounts=%v env=%v calls=%d err=%v", ms, env, prov.calls, err)
 	}
 }

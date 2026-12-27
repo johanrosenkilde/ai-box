@@ -427,11 +427,14 @@ type TokenProvider interface {
 The first provider runs `gh auth token` on the host, and is skipped when the
 profile sets `GITHUB_TOKEN` itself. The launcher asks the provider for a token
 at every start, resume and F1 restart. The token is written to
-`<cache>/run/<id>/github-token`, mounted read-only, and exposed two ways:
+`<cache>/run/<id>/github/token`, mounted read-only, and exposed two ways:
 
 - `GITHUB_TOKEN` in the environment, for the `gh` CLI.
 - A git credential helper, configured for `https://github.com` only, that
-  reads the file at each use.
+  reads the file at each use. The configuration is a generated gitconfig that
+  `GIT_CONFIG_GLOBAL` points to. The token file and the gitconfig are in one
+  folder, mounted read-only at `/run/ai-box/github/`, so that a provider can
+  replace the file while the box runs.
 
 Because git reads the file rather than the environment, a later provider can
 broker short-lived, repo-scoped tokens and refresh the file while the box

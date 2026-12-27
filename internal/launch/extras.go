@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 	"github.com/johanrosenkilde/ai-box/internal/prompt"
@@ -70,6 +72,17 @@ func (l *Launcher) prepareRunFolder(ctx context.Context, ln *launch, lc harness.
 			}
 		}
 		mounts = append(mounts, mount.Mount{Host: dir, Box: harness.BoxHookDir, Mode: mount.RO, Kind: mount.KindRun})
+	}
+	gm, genv, err := l.githubFiles(ctx, ln, lc, plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	mounts = append(mounts, gm...)
+	for k, v := range genv {
+		env[k] = v
+	}
+	for k, v := range l.gitIdentity(ctx) {
+		env[k] = v
 	}
 	pm, err := l.promptMounts(ln, lc, plan)
 	if err != nil {
@@ -253,4 +266,70 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func (l *Launcher) git(ctx context.Context, dir string, args ...string) (string, error) {
+	if l.Git != nil {
+		return l.Git(ctx, dir, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// gitIdentity returns the git author and committer variables from the host's
+// git configuration.
+func (l *Launcher) gitIdentity(ctx context.Context) map[string]string {
+	env := map[string]string{}
+	if name, err := l.git(ctx, "", "config", "--get", "user.name"); err == nil && name != "" {
+		env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = name, name
+	}
+	if email, err := l.git(ctx, "", "config", "--get", "user.email"); err == nil && email != "" {
+		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = email, email
+	}
+	return env
+}
+
+// githubFiles writes the token file and the git credential configuration.
+// A token comes from the profile's GITHUB_TOKEN when it sets one, and from
+// the provider otherwise. Stealth boxes ask no provider.
+func (l *Launcher) githubFiles(ctx context.Context, ln *launch, lc harness.LaunchContext, plan []mount.Mount) ([]mount.Mount, map[string]string, error) {
+	env := map[string]string{}
+	var tok github.Token
+	if e, ok := ln.prof.Env["GITHUB_TOKEN"]; ok {
+		if e.Literal != nil {
+			tok.Value = *e.Literal
+		} else {
+			tok.Value = ln.secrets["GITHUB_TOKEN"]
+		}
+	} else if l.GitHub != nil && !ln.pol.Stealth {
+		var repos []string
+		for _, m := range plan {
+			if m.Mode != mount.RW || m.Host == "" || m.Generate != nil {
+				continue
+			}
+			if url, err := l.git(ctx, m.Host, "remote", "get-url", "origin"); err == nil {
+				if r, ok := github.RepoFromRemote(url); ok {
+					repos = append(repos, r)
+				}
+			}
+		}
+		t, ok, err := l.GitHub.Token(ctx, github.TokenRequest{BoxID: ln.b.ID, Repos: repos, Resume: lc.Resume})
+		if err != nil {
+			l.warnf("getting a GitHub token: %v", err)
+		} else if ok {
+			tok = t
+			env["GITHUB_TOKEN"] = t.Value
+		}
+	}
+	if tok.Value == "" {
+		return nil, nil, nil
+	}
+	dir := filepath.Join(lc.RunDir, "github")
+	if err := github.WriteFiles(dir, tok); err != nil {
+		return nil, nil, err
+	}
+	env["GIT_CONFIG_GLOBAL"] = github.GitConfigPath
+	return []mount.Mount{{Host: dir, Box: github.BoxDir, Mode: mount.RO, Kind: mount.KindRun}}, env, nil
 }
