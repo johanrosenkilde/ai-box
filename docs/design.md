@@ -30,8 +30,11 @@ reshaped or should change this list on purpose.
    adapter through a harness-agnostic function.
 4. **One data folder with a documented layout.** A person or another program
    can look in the data folder and find all boxes over time, when each was
-   last active, its primary folder and its harness. Searching session content
-   goes through `ai-box search`, which works in a terminal or headless.
+   last active, its primary folder and its harness. Each running box also has
+   a harness-agnostic status file that says whether the harness is busy, so a
+   program can list running boxes and their status without knowing any
+   harness (section 3.4). Searching session content goes through
+   `ai-box search`, which works in a terminal or headless.
 5. **The host is exposed only on purpose.** Environment variables are
    forwarded only when they're listed. Host folders are mounted only when the
    user or a profile asks for them. Blank and stealth boxes tighten this
@@ -141,6 +144,7 @@ The overrides exist mainly so that tests can run against temporary folders.
     box.json                properties (section 3.2)
     lock                    held with flock by the launcher while running
     running.json            present while running (section 3.3)
+    status/status.json      harness status for other programs (section 3.4)
     state/                  harness state, owned by the adapter
     work/                   the working folder of a blank box
 <cache>/
@@ -158,6 +162,7 @@ Docker never creates one as root.
 
 Another program can list all boxes by reading `boxes/*/box.json`. A box is
 running when its `lock` is held, and `running.json` gives the details.
+`status/status.json` says whether its harness is busy.
 
 ### 3.2 `box.json`
 
@@ -190,8 +195,8 @@ running when its `lock` is held, and `running.json` gives the details.
   the harness title.
 - `session_id` is informational. The adapter's session discovery is the
   source of truth.
-- `last_active_at` is updated at start, at exit, and every minute while the
-  box runs.
+- `last_active_at` is updated at start, at exit, and at every change of the
+  harness status (section 3.4).
 - Secrets are never written to `box.json`.
 
 `internal/box` is the only package that reads or writes `box.json`. Writes go
@@ -208,6 +213,56 @@ crashed launcher never makes a box look running.
 
 At start, ai-box removes containers labelled `ai-box.box=<id>` whose box lock
 isn't held. Those are left over from a crash.
+
+### 3.4 Harness status
+
+`boxes/<id>/status/status.json` tells other programs what the harness is
+doing, in a form that doesn't depend on the harness:
+
+```json
+{
+  "state": "busy",
+  "since": "2026-12-27T11:42:13Z",
+  "checked": "2026-12-27T11:42:58Z",
+  "session": "657f6892-69c9-4753-9e27-9260f079dab1"
+}
+```
+
+- `state` is `busy` while the harness works on a turn, `idle` while it waits
+  for the user, and `stopped` when the box isn't running.
+- `since` is when `state` last changed.
+- `checked` is when the launcher last confirmed the status. It works as a
+  heartbeat.
+- `session` is the harness session ID.
+
+The file lives in its own folder because writers replace it with a
+temporary file and a rename, and a rename onto a file that is bind-mounted
+by itself fails. The folder is mounted read-write in the container at
+`/run/ai-box/status/`.
+
+Three writers keep the file up to date:
+
+1. **Hooks in the container** switch `state` as events happen. The adapter
+   contributes them to the launch (section 6.1). They call
+   `ai-box-status busy|idle`, a small script that every harness layer copies
+   in from the embedded assets. It writes the file with the schema above.
+2. **The launcher** runs a poll every five seconds for as long as the box
+   runs, with or without tmux. Each poll reads the adapter's `Status()`, which
+   comes from the harness's own status file, and corrects a transition that
+   the hooks missed. For example, interrupting Claude Code with Esc may not
+   fire its `Stop` hook. Each poll also sets `checked` to the current time.
+   When `state` changes, the launcher sets `last_active_at` in `box.json`.
+3. **The launcher at exit** writes `stopped`.
+
+Readers follow one rule: when `checked` is more than 30 seconds old, the box
+isn't running, whatever `state` says. This covers a launcher that crashed or
+a machine that went to sleep. `ai-box ls --json` combines the lock and the
+status file: a box whose lock is free, or whose `checked` is stale, is
+reported as `stopped`; otherwise ai-box reports `state`. Any ai-box command
+that finds a status other than `stopped` for a box whose lock is free
+rewrites the file to `stopped`, so stale files don't linger.
+
+Stealth boxes write no status file, because they record nothing on the host.
 
 ## 4. Configuration
 
@@ -281,6 +336,9 @@ Unknown keys in other profiles make only those profiles invalid, and
 config file.
 
 The profile comes from `-p`, then `AI_BOX_PROFILE`, then `default_profile`.
+When the config has no profile called `default`, ai-box uses a built-in
+`default` profile with `harness = "claude"`, so a first launch works without
+a config file.
 A resumed box uses the profile recorded in `box.json` unless `-p` is given.
 A profile change must keep the harness of the box.
 
@@ -334,8 +392,10 @@ The container user has the host's UID and GID, home `/home/user` and
 passwordless sudo. The entrypoint creates it at container start
 (section 8.1). `host.docker.internal` reaches the host.
 
-Values in env are visible through `docker inspect`. Secrets that a tool can
-read from a file are better delivered as mounts.
+Env values reach `docker run` through the Docker client's process
+environment: the argv contains only `-e KEY`, so secrets never appear in the
+argv or in `ps`. Values are still visible through `docker inspect`. Secrets
+that a tool can read from a file are better delivered as mounts.
 
 ### 4.4 GitHub credentials
 
@@ -410,13 +470,17 @@ type Adapter interface {
     LatestVersion(ctx context.Context) (string, error)  // e.g. npm view
 
     // State
-    InitState(stateDir string, host HostInfo) error     // once, at box creation
+    InitState(stateDir string, b *box.Box, host HostInfo) error // once, at box creation
     Mounts(ctx LaunchContext) ([]mount.Mount, error)    // state and shared config
     PromptPath() string                                 // in-box path of the prompt
 
     // Launch
     Command(ctx LaunchContext) []string                 // argv, incl. resume args
     Env(ctx LaunchContext) map[string]string
+
+    // StatusHooks adds what the harness needs to call ai-box-status on its
+    // events: extra argv, env and generated files for the run folder.
+    StatusHooks(ctx LaunchContext) (Contribution, error)
 
     // Sessions
     Session(stateDir string) (Session, bool, error)     // the box's conversation
@@ -430,12 +494,26 @@ type Adapter interface {
 }
 
 type LaunchContext struct {
-    Box      *box.Box
-    StateDir string
-    RunDir   string
-    Policy   policy.Policy
-    Resume   bool          // a session exists and should be continued
-    Host     HostInfo      // home, UID/GID, platform
+    Box       *box.Box
+    StateDir  string
+    RunDir    string
+    Policy    policy.Policy
+    SessionID string        // session to start or resume; fresh UUID for a new box
+    Resume    bool          // a session exists and should be continued
+    Host      HostInfo
+}
+
+type HostInfo struct {
+    Home     string
+    UID, GID int
+    Platform string        // for example "darwin/arm64"
+    APIKey   string        // used to pre-approve the key; never stored in full
+}
+
+type Contribution struct {
+    Args  []string          // added to the harness argv
+    Env   map[string]string
+    Files map[string][]byte // written to the run folder, mounted read-only
 }
 
 type Session struct {
@@ -456,7 +534,9 @@ type Status struct {
 ```
 
 The core never parses a harness file. Everything it needs from a session goes
-through `Session`, `Title`, `Messages` or `Status`. The harness writes its
+through `Session`, `Title`, `Messages` or `Status`. The status file in
+section 3.4 is written by ai-box, not by the harness, so it has one format for
+every harness. The harness writes its
 files in its own format, and when that format changes, only these functions
 need fixing.
 
@@ -470,7 +550,8 @@ prompt asset, and a contract test with fixtures (section 15.3).
   auto-updater off, `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`.
 - **State**: `state/` holds a private `.claude/` folder and a private
   `.claude.json`. `InitState` creates `.claude.json` from the host's file,
-  with the `/work/...` folders trusted, per-project MCP settings copied from
+  with `/work` and the box path of every mount trusted, per-project MCP
+  settings copied from
   the host project to the box path, and the API key approved when one is set.
   The copy is kept with the box.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
@@ -484,12 +565,10 @@ prompt asset, and a contract test with fixtures (section 15.3).
   `todos/`, `file-history/` and daemon files, goes into the private folder.
   This gives per-box prompt history and per-box memory.
 - **Command**: `claude --dangerously-skip-permissions`. A new box adds
-  `--session-id <uuid>` with a fresh UUID, so ai-box knows the harness session
-  ID from the start. This UUID is separate from the box ID. A resume adds
-  `--resume <id>`. Then come `harness_args`. The `--session-id` flag must be
-  checked against the current Claude Code CLI. If it doesn't exist, the
-  adapter reads the session ID from Claude Code's
-  `.claude/sessions/<pid>.json` status file while the box runs.
+  `--session-id <SessionID>`, where `SessionID` is a fresh UUID from the
+  launcher, so ai-box knows the harness session ID from the start. This UUID
+  is separate from the box ID. A resume adds `--resume <SessionID>`. Then
+  come `harness_args`.
 - **Session**: the transcript under
   `.claude/projects/<encoded primary box path>/<id>.jsonl`, with its
   `<id>/` sidecar folder (subagents, tool results). When a transcript has a
@@ -502,6 +581,12 @@ prompt asset, and a contract test with fixtures (section 15.3).
   with the tool name and a short hint (command, path, URL). Thinking, tool
   output, attachments and injected context are left out.
 - **Status**: Claude Code's own `<pid>.json` in `.claude/sessions/`.
+- **Status hooks**: the host `settings.json` is mounted read-only, so the hooks
+  come from a generated settings file in the run folder, passed with
+  `--settings`. `UserPromptSubmit` runs `ai-box-status busy`; `Stop` and
+  `SessionStart` run `ai-box-status idle`. If `--settings` turns out not to
+  merge hooks with the user's settings, the harness layer installs them as
+  managed settings in the image instead.
 - **Relocate**: moves the transcript and its sidecar folder from
   `projects/<encoded oldBox>/` to `projects/<encoded newBox>/`, and the
   memory folder with them. It refuses when the target already holds a
@@ -514,9 +599,11 @@ prompt asset, and a contract test with fixtures (section 15.3).
   top, as for Claude Code.
 - **Command**: `pi`, with `--session <id>` on resume. `ANTHROPIC_MODEL`
   becomes `--model` unless `harness_args` contain `--model` or `--provider`.
-  An embedded pi extension writes the status file (`pid`, `sessionId`,
+  An embedded pi extension writes pi's own status file (`pid`, `sessionId`,
   `status`, `name`, `firstPrompt`, `statusUpdatedAt`) for `Status` and
   `Title`.
+- **Status hooks**: the same extension also calls `ai-box-status` when its
+  status changes between busy and idle.
 - **Title**: pi's session name, else the first prompt.
 - **Relocate**: moves the session file to the folder pi uses for the new
   box path.
@@ -533,7 +620,8 @@ state are treated.
 **Box paths.** The primary folder is mounted at `/work/<folder name>`. Extra
 mounts go next to it at `/work/<name>`, so a relative path like `../lib` means
 the same inside and outside the box. When a name clashes, parent path
-components are prepended until it is unique. Mounting the same host path twice
+components are prepended with dashes until it is unique, so `~/a/x` and
+`~/b/x` become `/work/x` and `/work/b-x`. Mounting the same host path twice
 or a missing path is an error. A blank box's primary folder is at
 `/work/blank`.
 
@@ -541,14 +629,19 @@ or a missing path is an error. A blank box's primary folder is at
 
 - `--blank` replaces the primary folder with the box's own `work/` folder. A
   profile mount with a `file` source reads from the host, so the launch fails
-  with an error that mentions the profile and the mount target.
+  with an error that mentions the profile and the mount target. This check
+  comes before the check that the file exists.
 - `--stealth` mounts the primary folder read-only, writes no `box.json`, and
   gives no GitHub token unless the profile sets `GITHUB_TOKEN`. Harness state,
   and the working folder of a blank stealth box, live in a Docker volume
   `ai-box-stealth-<id>` labelled `ai-box.box=<id>`, `ai-box.stealth=1` and
-  `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart continues the same conversation.
+  `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart
+  continues the same conversation.
   A profile mount with mode `rw` writes to the host, so the launch fails with
-  an error. The launcher removes the container and the volume when the box
+  an error, also before the existence check. `mount.Plan` rewrites the
+  adapter's state mounts into subpaths of the stealth volume (Docker's
+  `volume-subpath` mount option), and the launcher creates and fills the
+  volume before the first run. The launcher removes the container and the volume when the box
   exits, however it exits, and the box can't be resumed. Telemetry and error
   reporting are turned off through the adapter's `Env`.
 
@@ -575,6 +668,7 @@ A stealth box still leaves these traces on the host: Docker's disk while the
 box runs, the stealth volume after a crash until the next ai-box start, the
 shell history of the launch command, the terminal scrollback, whatever is
 written through explicit `:rw` mounts, and whatever the agent sends out.
+
 In code, the policy is a value passed to the mount builder, the adapter and
 the launcher:
 
@@ -683,9 +777,11 @@ ai-box rm BOX...
   the current folder; Tab switches to all boxes. `--last` resumes the most
   recently active box of the current folder without asking. A resume uses the
   box's recorded mounts, wherever it is run from.
-- `ls` lists boxes, newest activity first: short ID, age or `running`,
-  harness, profile, primary folder and title. By default it shows the last 50
-  boxes; `-a` shows all. `--json` prints one JSON object per line.
+- `ls` lists boxes, newest activity first: short ID, age or the harness
+  status (`busy`, `idle`), harness, profile, primary folder and title. By
+  default it shows the last 50 boxes; `-a` shows all. `--json` prints one JSON
+  object per line, with the box properties plus `running` and `state` as
+  defined in section 3.4.
 - `shell` runs `bash -l` or `CMD` in the running container of the box.
 - `search` matches case-insensitively against the messages of every box,
   through the adapters. With a terminal, it opens the picker with matching
@@ -741,8 +837,9 @@ printed after tmux closes.
 
 The status bar shows the title, the primary folder's name, the profile and
 `F1 Menu`. It refreshes every five seconds by running
-`ai-box internal status <id>`, which also copies the harness title into
-`box.json` when `title_source` is `harness`. The terminal window title is the
+`ai-box internal status <id>`, which reads `box.json` and the status file and
+prints the line. The launcher's poll (section 3.4) copies the harness title
+into `box.json` when `title_source` is `harness`. The terminal window title is the
 box title.
 
 F1 opens `ai-box internal menu <id>` in a tmux popup:

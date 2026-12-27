@@ -50,12 +50,14 @@ choice and keep going.
 
 ### 3.2 Fixtures
 
-Create fixtures with a small Go program, `internal/tools/mkfixture`, run by
-hand and not by tests. It reads a transcript from `claude-box-sessions/` and
-writes a scrubbed copy to `testdata/claude/<name>/`:
+Fixtures are produced by a small Go program, `internal/tools/mkfixture`, run
+by hand and not by tests. It reads a transcript from `claude-box-sessions/`
+and writes a scrubbed copy to `testdata/claude/<name>/`:
 
 - Keep the record types and the JSON structure.
-- Cut every string longer than 200 characters to 200 characters.
+- Replace all message text and all tool inputs with neutral text, keeping
+  titles and the fields the adapter reads.
+- Cut every remaining string longer than 200 characters to 200 characters.
 - Replace `/Users/johan` with `/Users/test` everywhere.
 - Drop `api-request`, `api-request-blob` and `api-request-shape` records,
   because they contain the full prompt.
@@ -194,12 +196,9 @@ Tests: the contract test on every fixture; `InitState` on a sample
 `~/.claude` that contains symlinks and plugins; `continued-in` following; the
 fallback to the newest transcript.
 
-Before writing `Command`, run `claude --help` in a container built from the
-harness image (M6 can be done first for this) and check that `--session-id`
-and `--resume` exist. If `--session-id` is missing, implement the fallback
-from design section 6.2, which reads the session ID from
-`.claude/sessions/<pid>.json`, and test it with a fixture status file. If
-`--resume` is missing, stop and ask.
+`claude --session-id` and `--resume` are verified to exist. `InitState`
+takes the box and the host info (with the API key), and `Command` uses the
+launch context's `SessionID`.
 
 Done: contract tests pass for all fixtures.
 
@@ -244,6 +243,43 @@ Tests (integration, fake harness): new, exit, resume; the transcript is
 under `boxes/<id>/state`; the resume argv contains the session.
 
 Done: you can run `ai-box --plain` by hand in a test folder and resume it.
+
+### M7b. Harness status
+
+Build: `assets/docker/ai-box-status` (the script hooks call), copied in by
+the harness layer; the `status/` folder and its mount; `StatusHooks` in the
+Claude adapter (generated `--settings` file with `UserPromptSubmit`, `Stop`
+and `SessionStart` hooks) and in the fake adapter; the launcher's five-second
+poll with correction and heartbeat; `stopped` at exit; the stale-file sweep;
+`running` and `state` in `ai-box ls --json`; `last_active_at` on status
+changes (design section 3.4).
+
+Tests:
+- The hook script, run in a temp folder with `busy` and then `idle`, writes
+  valid JSON with the documented schema, changes `since` only when `state`
+  changes, and replaces the file with a rename.
+- The poll, with a fake clock and a fake `Status()`: a `busy` file with an
+  adapter status of `idle` is corrected to `idle`; `checked` advances on
+  every poll even when nothing else changes; `last_active_at` changes only on
+  a state change.
+- The launcher writes `stopped` after a normal exit, an error exit and a
+  cancelled context.
+- The sweep: a `busy` file for a box whose lock is free is rewritten to
+  `stopped` by any ai-box command; a file for a box whose lock is held is
+  left alone.
+- `ai-box ls --json` golden output for a running box with a fresh `checked`,
+  a running box with a stale `checked`, and a stopped box.
+- Claude adapter: golden generated settings file.
+- Integration (fake harness): the status file changes from `busy` to `idle`
+  inside a real container, and is `stopped` after exit.
+
+Before writing the Claude hooks, check in a real run that `--settings` adds
+hooks without replacing the user's mounted `settings.json`. If it replaces
+them, use managed settings in the image (design section 6.2) and note this
+in the commit message.
+
+Done: tests pass. A manual run of a real Claude box shows `busy` while it
+works, `idle` after the reply, and `idle` after Esc within five seconds.
 
 ### M8. Prompt composition
 
@@ -306,6 +342,11 @@ args.
 Integration: start a box with the fake harness in tmux without attaching, add
 a mount through the menu's apply function, check the second container's
 mounts.
+Manual check in a real Claude box: a folder added with F1 is trusted after
+the restart, so Claude Code doesn't ask about it. `InitState` trusts `/work`
+and the box path of each mount at creation; if Claude Code doesn't treat
+folders under a trusted `/work` as trusted, the restart must update
+`.claude.json` with the new box paths.
 
 Done: tests pass, and a manual run shows the status bar and menu.
 
@@ -329,8 +370,12 @@ volume, cleanup of container and volume on any exit, startup sweep of stealth
 containers and volumes whose launcher is gone, telemetry env from the
 adapter).
 
+`mount.Plan` already rewrites the state mounts into the stealth volume with
+`volume-subpath`. This milestone creates the volume and fills it with the
+initial harness state before the first run.
+
 Tests (fake runner): the launcher creates the volume with the box ID label
-before the first `Run`; an F1 restart reuses the same volume and resumes the
+and fills it before the first `Run`; an F1 restart reuses the same volume and resumes the
 same session; the volume is removed after a normal exit, an error exit and a
 cancelled context; the startup sweep removes a labelled volume whose launcher
 is gone and keeps one whose launcher process is alive.
@@ -384,6 +429,6 @@ Done: tests pass. Then tell the user the tool is ready to run on the real
 
 ## 5. Order and parallel work
 
-M0 to M7 must be done in order. After M7, M8 to M11 are independent of each
+M0 to M7 and then M7b must be done in order. After M7b, M8 to M11 are independent of each
 other. M12 needs M10 and M11. M13 needs M5 to M7. M14 needs M7 and M9. M15
 needs M6. M16 needs M5 and M7. M17 needs M5 and M11.
