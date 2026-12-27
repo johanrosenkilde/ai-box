@@ -487,12 +487,15 @@ or a missing path is an error. A blank box's primary folder is at
 - `--blank` replaces the primary folder with the box's own `work/` folder. A
   profile mount with a `file` source reads from the host, so the launch fails
   with an error that mentions the profile and the mount target.
-- `--stealth` mounts the primary folder read-only, keeps harness state and the
-  working folder in container memory (tmpfs), writes no `box.json`, and gives
-  no GitHub token unless the profile sets `GITHUB_TOKEN`. A profile mount with
-  mode `rw` writes to the host, so the launch fails with an error. The
-  container is removed when the launcher exits, and it can't be resumed.
-  Telemetry and error reporting are turned off through the adapter's `Env`.
+- `--stealth` mounts the primary folder read-only, writes no `box.json`, and
+  gives no GitHub token unless the profile sets `GITHUB_TOKEN`. Harness state,
+  and the working folder of a blank stealth box, live in a Docker volume
+  `ai-box-stealth-<id>` labelled `ai-box.box=<id>` and `ai-box.stealth=1`. The
+  volume survives F1 restarts, so a restart continues the same conversation.
+  A profile mount with mode `rw` writes to the host, so the launch fails with
+  an error. The launcher removes the container and the volume when the box
+  exits, however it exits, and the box can't be resumed. Telemetry and error
+  reporting are turned off through the adapter's `Env`.
 
 Two kinds of mounts are exempt from these checks:
 
@@ -507,9 +510,16 @@ host folders, so the checks don't apply to them.
 | | Not stealth | Stealth |
 |---|---|---|
 | **Not blank** | Normal box. Primary folder read-write. Resumable. | Primary folder and profile mounts read-only; a profile `rw` mount is an error. Nothing recorded. |
-| **Blank** | Empty working folder under `boxes/<id>/work`, kept and resumable. A profile `file` mount is an error. | Empty working folder in memory. Only harness config and explicit mounts reach the host. Nothing recorded. |
+| **Blank** | Empty working folder under `boxes/<id>/work`, kept and resumable. A profile `file` mount is an error. | Empty working folder in the stealth volume. Only harness config and explicit mounts reach the host. Nothing recorded. |
 
-Stealth needs a box ID for the container name, but the box is never stored.
+Stealth needs a box ID for the container and volume names, but the box is
+never stored. At startup, ai-box removes stealth containers and stealth
+volumes whose launcher is gone, for example after a crash or reboot.
+
+A stealth box still leaves these traces on the host: Docker's disk while the
+box runs, the stealth volume after a crash until the next ai-box start, the
+shell history of the launch command, the terminal scrollback, whatever is
+written through explicit `:rw` mounts, and whatever the agent sends out.
 In code, the policy is a value passed to the mount builder, the adapter and
 the launcher:
 
@@ -699,9 +709,6 @@ again, writes them to `box.json` and a `restart` request file in the run
 folder, then stops the container. The launcher sees the request, builds a new
 spec, and starts a new container that resumes the same conversation. Packages
 installed in the container and files in `/tmp` are lost, and the menu says so.
-In stealth, a restart starts a new conversation, because the harness state
-lived in container memory. The menu warns about this before Enter applies
-mount changes.
 
 ## 12. Missing mounts on resume
 
@@ -783,6 +790,9 @@ type Runner interface {
     Remove(ctx context.Context, container string) error
     Exec(ctx context.Context, container string, cmd []string, io IO) (int, error)
     List(ctx context.Context, labels map[string]string) ([]Container, error)
+    CreateVolume(ctx context.Context, name string, labels map[string]string) error
+    RemoveVolume(ctx context.Context, name string) error
+    ListVolumes(ctx context.Context, labels map[string]string) ([]string, error)
 }
 ```
 

@@ -31,7 +31,7 @@ Stop, write down what you found, and ask the user when:
 - The design is ambiguous on something that affects `box.json`, the config
   file format or the CLI syntax. These are hard to change later.
 - Docker Desktop on macOS behaves differently from what the design assumes,
-  for example around mounts, UIDs or tmpfs.
+  for example around mounts, UIDs or volumes.
 - A milestone needs a dependency that isn't listed in the design.
 
 Don't stop for naming, internal structure or wording of messages. Make a
@@ -177,7 +177,7 @@ implementation, and a Go fake that records calls. `internal/launch`:
 `internal/tools/fakedocker`.
 
 Tests: golden `docker run` argv for a normal box, a blank box, a stealth box
-(tmpfs, no state mounts), a profile with `privileged` and `docker_run_args`;
+(the stealth volume instead of state mounts), a profile with `privileged` and `docker_run_args`;
 env contains only forwarded and profile variables, even when the test sets
 other variables in the process environment.
 
@@ -300,8 +300,7 @@ Build: `internal/tmux` (generated config, private server, popup binding),
 launcher's restart loop.
 
 Tests: golden tmux config; status line output; menu model tests for each key,
-staged changes, the warning in stealth that a restart starts a new
-conversation; launcher loop with the fake runner:
+staged changes; launcher loop with the fake runner:
 a restart request leads to a second `Run` with the new mounts and resume
 args.
 Integration: start a box with the fake harness in tmux without attaching, add
@@ -325,10 +324,16 @@ Done: contract and integration tests pass.
 
 ### M14. Stealth
 
-Build: the remaining stealth behaviour (no `box.json`, tmpfs state, cleanup
-on any exit, sweep of stealth containers whose launcher is gone, telemetry
-env from the adapter).
+Build: the remaining stealth behaviour (no `box.json`, the per-box stealth
+volume, cleanup of container and volume on any exit, startup sweep of stealth
+containers and volumes whose launcher is gone, telemetry env from the
+adapter).
 
+Tests (fake runner): the launcher creates the volume with the box ID label
+before the first `Run`; an F1 restart reuses the same volume and resumes the
+same session; the volume is removed after a normal exit, an error exit and a
+cancelled context; the startup sweep removes a labelled volume whose launcher
+is gone and keeps one whose launcher holds its lock.
 Tests: script test that a stealth run leaves the data folder unchanged;
 integration: writes to the primary folder fail inside the container, the
 container is gone after the launcher is killed and a new launcher starts.
