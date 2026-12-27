@@ -7,6 +7,61 @@ program and the successor to claude-box (see `claude-box.md`). This document
 describes its architecture. `docs/plan.md` describes the order in which to
 build it.
 
+## Priorities
+
+These priorities come from the original requirements (`ai-box.md`) and the
+design discussion that followed. They're the basis for the rest of this
+document. A proposed change that conflicts with one of them should either be
+reshaped or should change this list on purpose.
+
+1. **ai-box owns its sessions.** Each box is identified by its UUID and
+   nothing else. A folder is a property of a box, never a key: one folder can
+   have many boxes over time, several running at once, and a blank box has no
+   folder from the user at all. The harness on the host doesn't need to see or find
+   box sessions.
+2. **The core doesn't depend on any harness.** Everything harness-specific
+   lives in an adapter behind one well-specified interface (section 6).
+   Supporting a new harness means writing a new adapter, and nothing in the
+   core should need to change.
+3. **Sessions stay in the harness's own format.** ai-box stores what the
+   harness writes, unchanged. When the format changes, ai-box may break in
+   small ways, but no information is lost. When ai-box needs to understand
+   something inside a session, such as its title or its messages, it asks the
+   adapter through a harness-agnostic function.
+4. **One data folder with a documented layout.** A person or another program
+   can look in the data folder and find all boxes over time, when each was
+   last active, its primary folder and its harness. Searching session content
+   goes through `ai-box search`, which works in a terminal or headless.
+5. **The host is exposed only on purpose.** Environment variables are
+   forwarded only when they're listed. Host folders are mounted only when the
+   user or a profile asks for them. Blank and stealth boxes tighten this
+   further, and a profile can't weaken them. Credentials are supplied through
+   small interfaces (sections 4.2 and 4.4) so that stronger mechanisms can replace them
+   later.
+6. **Launches are fast.** Image layers are ordered for a low average launch
+   time: a rarely changing base, a thin harness layer and optional profile
+   layers. A launch never waits on the network when an image already exists.
+   Harness updates happen in the background, at most once per update
+   interval.
+7. **The common operations are the easy ones.** These are, in order:
+   starting a new box with the default profile, starting a new box with
+   another profile, and resuming a recent box with its mounts unchanged.
+   Changing the mounts of an existing box usually happens from inside the
+   box, through the F1 menu.
+8. **The CLI follows POSIX conventions.** Subcommands and flags have one
+   meaning each, and an unknown word is an error.
+9. **Few concepts.** A box has an ID and properties, one of which is its
+   title. There are no labels and no special handling of git worktrees. A
+   feature that can't be built in a streamlined way is left out, as
+   persistent containers were. New modes, such as blank and stealth, are
+   inputs to the existing mount plan and storage policy, not new code paths.
+10. **Everything is testable without Docker.** Docker, the terminal and the
+    clock are behind interfaces with fakes. Real-Docker tests confirm the
+    fakes, and they're not the main way to test behaviour (`docs/plan.md`).
+11. **One-time migrations stay outside the core.** The claude-box importer
+    is a separate program that uses the public box-creation package. The core
+    has no special cases for imported boxes.
+
 ## 1. Terms
 
 - A **box** is a UUID (version 4) plus a set of properties stored in
