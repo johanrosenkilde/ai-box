@@ -7,5 +7,5 @@ import "embed"
 // FS contains the embedded assets. Paths are relative to this folder, for
 // example "docker/base.Dockerfile".
 //
-//go:embed docker
+//go:embed docker prompt
 var FS embed.FS

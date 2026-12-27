@@ -99,6 +99,10 @@ type Adapter interface {
 	InitState(stateDir string, b *box.Box, host HostInfo) error
 	Mounts(lc LaunchContext) ([]mount.Mount, error)
 	PromptPath() string
+	// HostPrompt returns the host's global instructions file, which is part
+	// of the composed prompt. imports is true when the file can pull in
+	// other files with @ and those files should be mounted too.
+	HostPrompt(host HostInfo) (path string, imports bool)
 
 	// Launch
 	Command(lc LaunchContext) []string

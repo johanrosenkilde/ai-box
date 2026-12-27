@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -77,6 +78,11 @@ func (a *Adapter) LatestVersion(ctx context.Context) (string, error) {
 
 // PromptPath is where Claude Code reads its global prompt in the box.
 func (*Adapter) PromptPath() string { return BoxHome + "/.claude/CLAUDE.md" }
+
+// HostPrompt is ~/.claude/CLAUDE.md, whose @ imports are followed.
+func (*Adapter) HostPrompt(host harness.HostInfo) (string, bool) {
+	return filepath.Join(host.Home, ".claude", "CLAUDE.md"), true
+}
 
 // Command is the container command. A new box names its session with
 // --session-id so that ai-box knows the ID from the start.

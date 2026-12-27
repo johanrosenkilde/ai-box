@@ -281,3 +281,41 @@ func TestPollUpdatesStatusAndLastActive(t *testing.T) {
 		t.Fatalf("status = %+v", during)
 	}
 }
+
+func TestPromptIsComposedAndMounted(t *testing.T) {
+	r := newRig(t, "[profiles.default]\nharness = \"fake\"\n[profiles.default.prompt]\ntext = \"Prefer small commits.\"\n")
+	home := r.l.Host.Home
+	os.MkdirAll(filepath.Join(home, "notes"), 0o755)
+	os.WriteFile(filepath.Join(home, ".fake-instructions.md"), []byte("Be brief.\n@~/notes/style.md\n"), 0o644)
+	os.WriteFile(filepath.Join(home, "notes", "style.md"), []byte("Style.\n"), 0o644)
+
+	var prompt string
+	var args []string
+	r.fake.RunFunc = func(c context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		args = s.Args
+		for i, a := range s.Args {
+			if strings.Contains(a, "target=/home/user/.fake/prompt.md") {
+				src := strings.Split(strings.Split(a, "source=")[1], ",")[0]
+				data, err := os.ReadFile(src)
+				if err != nil {
+					t.Error(err)
+				}
+				prompt = string(data)
+				_ = i
+			}
+		}
+		return 0, nil
+	}
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/work/proj", "(read-write)", "Be brief.", "Prefer small commits."} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "target=/home/user/notes/style.md,readonly") {
+		t.Errorf("imported file is not mounted: %s", joined)
+	}
+}

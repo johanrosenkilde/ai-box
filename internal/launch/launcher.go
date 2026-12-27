@@ -398,7 +398,7 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	extra, extraEnv, err := l.prepareRunFolder(ctx, ln, lc)
+	extra, extraEnv, err := l.prepareRunFolder(ctx, ln, lc, plan)
 	if err != nil {
 		return 0, err
 	}

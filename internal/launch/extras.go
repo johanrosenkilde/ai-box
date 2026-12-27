@@ -2,13 +2,16 @@ package launch
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
+	"github.com/johanrosenkilde/ai-box/internal/prompt"
 	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
@@ -43,7 +46,7 @@ func (o StatusOptions) ticker() (<-chan time.Time, func()) {
 
 // prepareRunFolder writes the generated files of a launch to the run folder
 // and returns the mounts and environment variables that go with them.
-func (l *Launcher) prepareRunFolder(ctx context.Context, ln *launch, lc harness.LaunchContext) ([]mount.Mount, map[string]string, error) {
+func (l *Launcher) prepareRunFolder(ctx context.Context, ln *launch, lc harness.LaunchContext, plan []mount.Mount) ([]mount.Mount, map[string]string, error) {
 	env := map[string]string{"AI_BOX_SESSION": lc.SessionID}
 	statusDir := l.Store.StatusDir(ln.b.ID)
 	if err := os.MkdirAll(statusDir, 0o755); err != nil {
@@ -68,7 +71,11 @@ func (l *Launcher) prepareRunFolder(ctx context.Context, ln *launch, lc harness.
 		}
 		mounts = append(mounts, mount.Mount{Host: dir, Box: harness.BoxHookDir, Mode: mount.RO, Kind: mount.KindRun})
 	}
-	return mounts, env, nil
+	pm, err := l.promptMounts(ln, lc, plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(mounts, pm...), env, nil
 }
 
 // withHookArgs inserts the status hook arguments after the command name.
@@ -160,4 +167,90 @@ func (l *Launcher) finishStatus(ln *launch) {
 	if err := p.Stop(); err != nil {
 		l.warnf("writing the status file: %v", err)
 	}
+}
+
+// promptMounts composes the prompt file and returns the mount for it and for
+// the files that the host's instructions import.
+func (l *Launcher) promptMounts(ln *launch, lc harness.LaunchContext, plan []mount.Mount) ([]mount.Mount, error) {
+	in := prompt.Input{Harness: ln.adapter.Name(), Omit: ln.prof.Prompt.Omit}
+	for _, m := range plan {
+		switch m.Kind {
+		case mount.KindPrimary, mount.KindUser, mount.KindProfile:
+			pm := prompt.Mount{Box: m.Box, Mode: m.Mode}
+			if m.Generate == nil {
+				pm.Host = m.Host
+				if m.Volume != "" {
+					pm.Host = ""
+				}
+			}
+			in.Mounts = append(in.Mounts, pm)
+		}
+	}
+	for _, t := range ln.prof.Prompt.Texts {
+		in.ProfileParts = append(in.ProfileParts, t)
+	}
+	for _, f := range ln.prof.Prompt.Files {
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(l.Paths.Config, f)
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("profile %q prompt file: %w", ln.prof.Name, err)
+		}
+		in.ProfileParts = append(in.ProfileParts, string(data))
+	}
+
+	var out []mount.Mount
+	hostFile, imports := ln.adapter.HostPrompt(l.Host)
+	if data, err := os.ReadFile(hostFile); err == nil && !contains(in.Omit, "host") {
+		in.HostFile = string(data)
+		if imports {
+			imps, warns := prompt.ResolveImports(hostFile, l.Host.Home)
+			for _, w := range warns {
+				l.warnf("%s", w)
+			}
+			for _, im := range imps {
+				if visible(plan, im) {
+					continue
+				}
+				out = append(out, mount.Mount{Host: im.Host, Box: im.Box, Mode: mount.RO, Kind: mount.KindRun})
+			}
+		}
+	}
+	text, err := prompt.Compose(in)
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(lc.RunDir, "prompt.md")
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		return nil, err
+	}
+	return append([]mount.Mount{{Host: file, Box: ln.adapter.PromptPath(), Mode: mount.RO, Kind: mount.KindRun}}, out...), nil
+}
+
+// visible reports whether an imported file already shows up in the box
+// through one of the planned mounts.
+func visible(plan []mount.Mount, im prompt.Import) bool {
+	for _, m := range plan {
+		if m.Host == "" {
+			continue
+		}
+		if m.Box == im.Box {
+			return true
+		}
+		rel, err := filepath.Rel(m.Box, im.Box)
+		if err == nil && !strings.HasPrefix(rel, "..") && filepath.Join(m.Host, rel) == im.Host {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

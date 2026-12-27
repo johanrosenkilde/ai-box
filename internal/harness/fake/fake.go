@@ -62,6 +62,11 @@ func (*Adapter) Mounts(lc harness.LaunchContext) ([]mount.Mount, error) {
 
 func (*Adapter) PromptPath() string { return "/home/user/.fake/prompt.md" }
 
+// HostPrompt is a file in the host's home, so tests can control it.
+func (*Adapter) HostPrompt(host harness.HostInfo) (string, bool) {
+	return filepath.Join(host.Home, ".fake-instructions.md"), true
+}
+
 func (*Adapter) Command(lc harness.LaunchContext) []string {
 	argv := []string{"fake-harness"}
 	switch {
