@@ -1,0 +1,185 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/harness"
+	"github.com/johanrosenkilde/ai-box/internal/harness/contract"
+	"github.com/johanrosenkilde/ai-box/internal/policy"
+	"github.com/johanrosenkilde/ai-box/internal/testutil"
+)
+
+func fixturesDir(t *testing.T) string {
+	return filepath.Join(testutil.RepoRoot(t), "testdata", "claude")
+}
+
+func TestContract(t *testing.T) {
+	contract.RunContract(t, &Adapter{}, contract.LoadFixtures(t, fixturesDir(t)), contract.Commands{
+		New:    []string{"claude", "--dangerously-skip-permissions", "--session-id", "{id}"},
+		Resume: []string{"claude", "--dangerously-skip-permissions", "--resume", "{id}"},
+	})
+}
+
+func TestRegistered(t *testing.T) {
+	a, err := harness.Get("claude")
+	if err != nil || a.Name() != "claude" {
+		t.Fatalf("%v %v", a, err)
+	}
+}
+
+func TestSubagentFixtureHasSidecar(t *testing.T) {
+	a := &Adapter{}
+	s, ok, err := a.Session(filepath.Join(fixturesDir(t), "subagents", "state"))
+	if err != nil || !ok || len(s.Files) != 2 {
+		t.Fatalf("files = %v ok=%v err=%v", s.Files, ok, err)
+	}
+	if !strings.HasSuffix(s.Files[1], s.ID) {
+		t.Fatalf("sidecar = %s", s.Files[1])
+	}
+}
+
+func TestContinuedFollowsToNewerTranscript(t *testing.T) {
+	a := &Adapter{}
+	state := filepath.Join(fixturesDir(t), "continued", "state")
+	s, _, _ := a.Session(state)
+	if s.ID != "4d4e383e-820a-4f17-849b-d01acb3c5aeb" {
+		t.Fatalf("followed to %s", s.ID)
+	}
+	// The older transcript is the one that holds the continued-in record.
+	old := filepath.Join(state, ".claude", "projects", "-work-proj", "5f803cba-7161-4f09-8df8-0051c5dfa0cd.jsonl")
+	data, _ := os.ReadFile(old)
+	if !strings.Contains(string(data), `"continued-in"`) {
+		t.Fatalf("fixture lost its continued-in record")
+	}
+}
+
+func TestFallbackToNewestTranscript(t *testing.T) {
+	// Two unrelated transcripts: the one with the later timestamp wins,
+	// whatever the file times say.
+	dir := t.TempDir()
+	proj := filepath.Join(dir, ".claude", "projects", "-work-proj")
+	os.MkdirAll(proj, 0o755)
+	write := func(id, ts string) {
+		line := `{"type":"user","timestamp":"` + ts + `","message":{"role":"user","content":"hello there my friend"}}` + "\n"
+		os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(line), 0o644)
+	}
+	write("aaaa", "2026-01-02T00:00:00Z")
+	write("bbbb", "2026-01-01T00:00:00Z")
+	s, ok, err := (&Adapter{}).Session(dir)
+	if err != nil || !ok || s.ID != "aaaa" {
+		t.Fatalf("got %+v ok=%v err=%v", s, ok, err)
+	}
+	if _, ok, _ := (&Adapter{}).Session(t.TempDir()); ok {
+		t.Fatalf("empty state should have no session")
+	}
+}
+
+func TestMessagesStopEarly(t *testing.T) {
+	a := &Adapter{}
+	s, _, _ := a.Session(filepath.Join(fixturesDir(t), "simple", "state"))
+	n := 0
+	for _, err := range a.Messages(s) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		n++
+		break
+	}
+	if n != 1 {
+		t.Fatalf("n = %d", n)
+	}
+}
+
+func TestToolLines(t *testing.T) {
+	cases := map[string]string{
+		`{"command":"ls -la"}`:                           "Bash: ls -la",
+		`{"file_path":"/a/b.go"}`:                        "Bash: /a/b.go",
+		`{"unrelated":"x"}`:                              "Bash",
+		`{"command":"` + strings.Repeat("x", 300) + `"}`: "Bash: " + strings.Repeat("x", 100) + "…",
+	}
+	for in, want := range cases {
+		if got := toolLine(block{Name: "Bash", Input: json.RawMessage(in)}); got != want {
+			t.Errorf("%s -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEncodePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/work/proj":                 "-work-proj",
+		"/work/my.project_x":         "-work-my-project-x",
+		"/Users/a/code/side-by-side": "-Users-a-code-side-by-side",
+	} {
+		if got := EncodePath(in); got != want {
+			t.Errorf("%s -> %s", in, got)
+		}
+	}
+}
+
+func TestStatus(t *testing.T) {
+	dir := t.TempDir()
+	sess := filepath.Join(dir, ".claude", "sessions")
+	os.MkdirAll(sess, 0o755)
+	os.WriteFile(filepath.Join(sess, "1.json"), []byte(`{"pid":1,"status":"idle","statusUpdatedAt":1000}`), 0o644)
+	os.WriteFile(filepath.Join(sess, "2.json"), []byte(`{"pid":2,"status":"busy","statusUpdatedAt":2000}`), 0o644)
+	st, err := (&Adapter{}).Status(dir)
+	if err != nil || st.State != "busy" || !st.Updated.Equal(time.UnixMilli(2000)) {
+		t.Fatalf("status = %+v err=%v", st, err)
+	}
+	st, _ = (&Adapter{}).Status(t.TempDir())
+	if st.State != "unknown" {
+		t.Fatalf("no files should give unknown, got %+v", st)
+	}
+}
+
+func TestCommandVariants(t *testing.T) {
+	a := &Adapter{}
+	b := &box.Box{}
+	got := a.Command(harness.LaunchContext{Box: b, Resume: true})
+	if !reflect.DeepEqual(got, []string{"claude", "--dangerously-skip-permissions", "--continue"}) {
+		t.Fatalf("resume without ID: %v", got)
+	}
+	got = a.Command(harness.LaunchContext{Box: b})
+	if !reflect.DeepEqual(got, []string{"claude", "--dangerously-skip-permissions"}) {
+		t.Fatalf("new without ID: %v", got)
+	}
+}
+
+func TestEnvStealth(t *testing.T) {
+	a := &Adapter{}
+	if len(a.Env(harness.LaunchContext{})) != 0 {
+		t.Fatalf("normal box should add no variables")
+	}
+	env := a.Env(harness.LaunchContext{Policy: policy.Policy{Stealth: true}})
+	if env["DISABLE_TELEMETRY"] != "1" || env["DISABLE_ERROR_REPORTING"] != "1" {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestLatestVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/@anthropic-ai%2fclaude-code/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"version":"9.8.7"}`))
+	}))
+	defer srv.Close()
+	v, err := (&Adapter{RegistryURL: srv.URL}).LatestVersion(context.Background())
+	if err != nil || v != "9.8.7" {
+		t.Fatalf("v=%q err=%v", v, err)
+	}
+	if _, err := (&Adapter{RegistryURL: srv.URL + "/missing"}).LatestVersion(context.Background()); err == nil {
+		t.Fatalf("expected an error for a 404")
+	}
+}

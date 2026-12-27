@@ -1,0 +1,169 @@
+package claude
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/harness"
+	"github.com/johanrosenkilde/ai-box/internal/mount"
+)
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestInitState(t *testing.T) {
+	home := t.TempDir()
+	hostJSON := `{
+	  "hasCompletedOnboarding": true,
+	  "userID": "u1",
+	  "primaryApiKey": "must-not-be-copied",
+	  "projects": {
+	    "/Users/test/code/x": {"mcpServers": {"s": {"command": "srv"}}, "enabledMcpjsonServers": ["a"], "allowedTools": ["Bash"], "hasTrustDialogAccepted": false},
+	    "/Users/test/code/lib": {"mcpServers": {"l": {"command": "lib"}}},
+	    "/Users/test/other": {"mcpServers": {"o": {}}}
+	  }
+	}`
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(hostJSON), 0o600)
+	state := filepath.Join(t.TempDir(), "state")
+	b := &box.Box{
+		Primary: box.Mount{Host: "/Users/test/code/x", Box: "/work/x", Mode: "rw"},
+		Mounts:  []box.Mount{{Host: "/Users/test/code/lib", Box: "/work/lib", Mode: "ro"}},
+	}
+	key := "sk-test-0123456789abcdefghijklmnop"
+	err := (&Adapter{}).InitState(state, b, harness.HostInfo{Home: home, APIKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, ".claude")); err != nil {
+		t.Fatalf(".claude missing: %v", err)
+	}
+	info, _ := os.Stat(filepath.Join(state, ".claude.json"))
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode())
+	}
+	cfg := readJSON(t, filepath.Join(state, ".claude.json"))
+	if cfg["userID"] != "u1" || cfg["hasCompletedOnboarding"] != true {
+		t.Fatalf("host settings not copied: %v", cfg)
+	}
+	if _, ok := cfg["primaryApiKey"]; ok {
+		t.Fatalf("primaryApiKey was copied")
+	}
+	projects := cfg["projects"].(map[string]any)
+	for _, p := range []string{"/work", "/work/x", "/work/lib"} {
+		pr, ok := projects[p].(map[string]any)
+		if !ok || pr["hasTrustDialogAccepted"] != true {
+			t.Errorf("%s not trusted: %v", p, projects[p])
+		}
+	}
+	x := projects["/work/x"].(map[string]any)
+	if !reflect.DeepEqual(x["mcpServers"], map[string]any{"s": map[string]any{"command": "srv"}}) ||
+		!reflect.DeepEqual(x["enabledMcpjsonServers"], []any{"a"}) {
+		t.Errorf("MCP settings not copied: %v", x)
+	}
+	if _, ok := x["allowedTools"]; ok {
+		t.Errorf("only MCP settings should be copied")
+	}
+	if _, ok := projects["/Users/test/other"]; ok || len(projects) != 3 {
+		t.Errorf("host projects leaked: %v", projects)
+	}
+	resp := cfg["customApiKeyResponses"].(map[string]any)
+	if !reflect.DeepEqual(resp["approved"], []any{key[len(key)-20:]}) {
+		t.Errorf("approved = %v", resp["approved"])
+	}
+	if strings.Contains(readFile(t, filepath.Join(state, ".claude.json")), key) {
+		t.Errorf("the full key was written")
+	}
+}
+
+func readFile(t *testing.T, p string) string {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestInitStateWithoutHostFile(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	b := &box.Box{Primary: box.Mount{Host: "/h/work", Box: "/work/blank", Mode: "rw"}, Blank: true}
+	if err := (&Adapter{}).InitState(state, b, harness.HostInfo{Home: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readJSON(t, filepath.Join(state, ".claude.json"))
+	if cfg["hasCompletedOnboarding"] != true {
+		t.Fatalf("cfg = %v", cfg)
+	}
+	if _, ok := cfg["customApiKeyResponses"]; ok {
+		t.Fatalf("no key, so nothing to approve")
+	}
+}
+
+func TestApproveKeyIsIdempotent(t *testing.T) {
+	cfg := map[string]any{}
+	approveKey(cfg, "short-key")
+	approveKey(cfg, "short-key")
+	resp := cfg["customApiKeyResponses"].(map[string]any)
+	if len(resp["approved"].([]any)) != 1 {
+		t.Fatalf("approved = %v", resp["approved"])
+	}
+}
+
+func TestMounts(t *testing.T) {
+	home := t.TempDir()
+	claude := filepath.Join(home, ".claude")
+	dotfiles := filepath.Join(home, "dotfiles")
+	os.MkdirAll(filepath.Join(claude, "skills"), 0o755)
+	os.MkdirAll(filepath.Join(claude, "plugins", "cache"), 0o755)
+	os.MkdirAll(filepath.Join(dotfiles, "agents"), 0o755)
+	os.MkdirAll(filepath.Join(dotfiles, "skill-a"), 0o755)
+	os.WriteFile(filepath.Join(dotfiles, "settings.json"), []byte("{}"), 0o644)
+	// settings.json and agents are symlinks; one skill is a symlink; commands
+	// is dangling; keybindings.json is missing.
+	os.Symlink(filepath.Join(dotfiles, "settings.json"), filepath.Join(claude, "settings.json"))
+	os.Symlink(filepath.Join(dotfiles, "agents"), filepath.Join(claude, "agents"))
+	os.Symlink(filepath.Join(dotfiles, "skill-a"), filepath.Join(claude, "skills", "skill-a"))
+	os.Symlink(filepath.Join(dotfiles, "nothing"), filepath.Join(claude, "commands"))
+
+	state := filepath.Join(t.TempDir(), "state")
+	ms, err := (&Adapter{}).Mounts(harness.LaunchContext{StateDir: state, Host: harness.HostInfo{Home: home}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(p string) string { r, _ := filepath.EvalSymlinks(p); return r }
+	type row struct {
+		host, box, mode string
+		kind            mount.Kind
+	}
+	var got []row
+	for _, m := range ms {
+		got = append(got, row{m.Host, m.Box, m.Mode, m.Kind})
+	}
+	want := []row{
+		{filepath.Join(state, ".claude"), "/home/user/.claude", "rw", mount.KindState},
+		{filepath.Join(state, ".claude.json"), "/home/user/.claude.json", "rw", mount.KindState},
+		{resolve(filepath.Join(dotfiles, "settings.json")), "/home/user/.claude/settings.json", "ro", mount.KindConfig},
+		{resolve(filepath.Join(claude, "skills")), "/home/user/.claude/skills", "ro", mount.KindConfig},
+		{resolve(filepath.Join(dotfiles, "skill-a")), "/home/user/.claude/skills/skill-a", "ro", mount.KindConfig},
+		{resolve(filepath.Join(dotfiles, "agents")), "/home/user/.claude/agents", "ro", mount.KindConfig},
+		{resolve(filepath.Join(claude, "plugins")), "/home/user/.claude/plugins", "ro", mount.KindConfig},
+		{resolve(filepath.Join(claude, "plugins")), filepath.Join(home, ".claude", "plugins"), "ro", mount.KindConfig},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("mounts differ:\n got %v\nwant %v", got, want)
+	}
+}

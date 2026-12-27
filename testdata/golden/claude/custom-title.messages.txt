@@ -1,0 +1,18 @@
+user	This is user prompt number 1 in the fixture
+tool	Bash: echo example
+tool	Bash: echo example
+assistant	This is assistant reply number 1 in the fixture
+user	This is user prompt number 2 in the fixture
+tool	Bash: echo example
+tool	Bash: echo example
+assistant	This is assistant reply number 2 in the fixture
+user	This is user prompt number 3 in the fixture
+tool	Bash: echo example
+tool	Bash: echo example
+tool	Bash: echo example
+tool	Read: /work/proj/example.txt
+tool	Bash: echo example
+tool	Bash: echo example
+assistant	This is assistant reply number 3 in the fixture
+tool	Bash: echo example
+tool	Bash: echo example
