@@ -177,7 +177,7 @@ running when its `lock` is held, and `running.json` gives the details.
     { "host": "/Users/johan/code/lib", "box": "/work/lib", "mode": "ro" }
   ],
   "harness_args": [],
-  "session_id": "52d0b044-c94d-4651-815a-e562eb5af79f",
+  "session_id": "657f6892-69c9-4753-9e27-9260f079dab1",
   "imported_from": null
 }
 ```
