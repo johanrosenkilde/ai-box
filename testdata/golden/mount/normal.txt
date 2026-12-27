@@ -1,0 +1,6 @@
+primary  $ROOT/proj -> /work/proj rw
+user     $ROOT/lib -> /work/lib ro
+profile  $ROOT/npmrc -> /home/user/.npmrc ro
+profile  $ROOT/run/mounts/01 -> /home/user/.token ro generated
+state    $ROOT/data/state/.claude -> /home/user/.claude rw
+config   /Users/test/.claude/settings.json -> /home/user/.claude/settings.json ro

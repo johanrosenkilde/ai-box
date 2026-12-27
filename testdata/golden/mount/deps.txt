@@ -1,0 +1,6 @@
+primary  $ROOT/proj -> /work/proj rw
+user     $ROOT/lib -> /work/lib ro
+deps     $ROOT/data/state/deps/proj/node_modules -> /work/proj/node_modules rw
+deps     $ROOT/data/state/deps/proj/.venv -> /work/proj/.venv rw
+state    $ROOT/data/state/.claude -> /home/user/.claude rw
+config   /Users/test/.claude/settings.json -> /home/user/.claude/settings.json ro
