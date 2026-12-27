@@ -1,0 +1,350 @@
+# ai-box: implementation plan
+
+This plan is for the model that implements ai-box. Read `docs/design.md`
+first; it is the specification. The milestones below are ordered so that each
+one builds on tested code from the ones before it. Finish a milestone,
+including its tests, before starting the next.
+
+## 1. Working rules
+
+- Work on the current branch. Make one or more commits per milestone, with a
+  message that says what the milestone adds.
+- Run `scripts/check.sh` before every commit. It must pass.
+- Keep decisions in pure functions that return values (specs, plans, lists)
+  and keep side effects behind the interfaces in the design
+  (`docker.Runner`, `secret.Source`, `github.TokenProvider`,
+  `harness.Adapter`). If a function is hard to test, split it.
+- Never read or write the real `~/.local/share/ai-box`, `~/.config/ai-box`
+  or `~/.cache/ai-box` from a test. Tests set `AI_BOX_DATA`, `AI_BOX_CONFIG`
+  and `AI_BOX_CACHE` to `t.TempDir()` folders.
+- Never commit secrets. `claude-box-sessions/` is ignored by git and contains
+  a real API key in `claude-box-config/claude-box/profiles.json`. Only scrubbed
+  extracts may go into `testdata/` (section 3.2).
+
+## 2. When to stop and ask
+
+Stop, write down what you found, and ask the user when:
+
+- A harness doesn't behave as the design says. For example, a flag like
+  `--session-id` doesn't exist, or the session files are somewhere else.
+- A test can only pass if you weaken what it checks.
+- The design is ambiguous on something that affects `box.json`, the config
+  file format or the CLI syntax. These are hard to change later.
+- Docker Desktop on macOS behaves differently from what the design assumes,
+  for example around mounts, UIDs or tmpfs.
+- A milestone needs a dependency that isn't listed in the design.
+
+Don't stop for naming, internal structure or wording of messages. Make a
+choice and keep going.
+
+## 3. The testing loop
+
+### 3.1 Commands
+
+| Command | What it runs |
+|---|---|
+| `go test ./...` | All unit, contract, golden and CLI script tests. No Docker needed. Must run in under a minute. |
+| `go test ./... -run X -update` | Rewrites golden files for the tests that match `X`. Review the diff before committing. |
+| `AI_BOX_DOCKER_TESTS=1 go test -tags docker ./test/integration/...` | Real-Docker tests. Needs Docker running. |
+| `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...`. |
+
+### 3.2 Fixtures
+
+Create fixtures with a small Go program, `internal/tools/mkfixture`, run by
+hand and not by tests. It reads a transcript from `claude-box-sessions/` and
+writes a scrubbed copy to `testdata/claude/<name>/`:
+
+- Keep the record types and the JSON structure.
+- Cut every string longer than 200 characters to 200 characters.
+- Replace `/Users/johan` with `/Users/test` everywhere.
+- Drop `api-request`, `api-request-blob` and `api-request-shape` records,
+  because they contain the full prompt.
+- Replace any string that matches `sk-ant-[A-Za-z0-9_-]+` with
+  `sk-ant-REDACTED`.
+- Keep at most 40 records, chosen so that the fixture still contains the
+  features under test.
+
+Make at least these fixtures:
+
+- `simple`: one short session with an `ai-title`.
+- `custom-title`: a session with a `custom-title` record after an `ai-title`.
+- `subagents`: a session with a sidecar folder holding `subagents/` and
+  `tool-results/`.
+- `continued`: two sessions linked by a `continued-in` record.
+
+Also write `testdata/claude-box/history.json` with a few scrubbed entries
+that refer to these fixtures, for the importer.
+
+A test, `TestFixturesHaveNoSecrets` in `internal/tools/mkfixture`, walks
+`testdata/` and fails on any match of `sk-ant-` that isn't `sk-ant-REDACTED`,
+and on any `/Users/johan`.
+
+### 3.3 Test layers
+
+1. **Unit tests**: table-driven tests of pure functions. Most tests are
+   these.
+2. **Adapter contract tests**: `internal/harness/contract` has
+   `RunContract(t, adapter, fixtures)`, which every adapter's test calls. It
+   checks that `Session` finds the session, `Title` returns the expected
+   title, `Messages` returns the expected roles and texts (compared with a
+   golden file), and `Command` gives the expected argv for a new box and a
+   resume.
+3. **Golden tests**: `LaunchSpec` values, the `docker run` argv, composed
+   prompts and CLI output are compared with files in `testdata/golden/`.
+   Golden files must not contain the test's temp folder paths; replace them
+   with `$DATA`, `$CACHE` and so on before comparing.
+4. **CLI script tests**: `testscript` scripts in `internal/cli/testdata/script/*.txtar`
+   run the real `ai-box` binary against temporary folders with a fake
+   `docker` (`internal/tools/fakedocker`, selected with `AI_BOX_DOCKER`). The
+   fake records each call as a JSON line in `$FAKEDOCKER_LOG`, and its exit
+   codes and outputs can be set through environment variables.
+5. **Integration tests**: `test/integration`, behind the `docker` build tag
+   and `AI_BOX_DOCKER_TESTS=1`. They build the real images and run real
+   containers with the fake harness (`internal/harness/fake`). The fake
+   harness is a small shell script in a test image that writes a transcript
+   in a simple JSON lines format and exits with a chosen code. Real Claude
+   Code or pi runs need an API key and are only done by hand.
+
+## 4. Milestones
+
+Each milestone lists what to build, the tests to write, and when it is done.
+"Done" always includes a passing `scripts/check.sh` and a commit.
+
+### M0. Skeleton
+
+Build: `go.mod` (module `github.com/jsrn/ai-box`, Go 1.23 or later),
+`cmd/ai-box/main.go` with a cobra root command that prints usage,
+`scripts/check.sh`, `internal/paths` with the `AI_BOX_*` overrides.
+
+Tests: `internal/paths` returns the defaults and honours each override.
+
+Done: `go build ./...` and `scripts/check.sh` pass.
+
+### M1. Box store
+
+Build: `internal/box`: the `Box` type matching design section 3.2, `Store`
+with `Create`, `Load`, `Save` (atomic rename), `List`, `Lock` (flock, non-
+blocking, error when held), `IsRunning`, `WriteRunning`, `ClearRunning`.
+ID prefix lookup with a minimum of four characters.
+
+Tests: round-trip of `box.json`; a higher `schema` refuses writes; `List`
+order by `last_active_at`; a second `Lock` on the same box fails; a lock held
+by a dead process isn't reported as running; prefix lookup with zero, one and
+several matches.
+
+Done: all of the above pass.
+
+### M2. Config and profiles
+
+Build: `internal/config`: parse `config.toml`, resolve a profile chain into a
+`Resolved` value with env entries, forward list, mounts, prompt, image
+settings and harness. `false` removes inherited entries. Unknown keys are
+errors in the chosen chain. `internal/secret` with the `env`, `file` and
+`command` kinds, `optional`, and the two-minute command timeout.
+
+Tests: layering order (built-in, top level, root parent to child);
+`false` for env and mounts; cycle and missing-parent errors; unknown keys in
+the chosen chain versus other profiles; each secret kind, including a command
+that fails, times out and prints nothing; error messages never contain the
+value (test with a value like `SECRET123`).
+
+Done: `ai-box profiles` prints each profile with its parent, harness, the
+variable names and mount targets it sets, and invalid profiles with their
+error. A golden test covers the output.
+
+### M3. Mount plan and policy
+
+Build: `internal/mount` (box path naming with clash resolution, validation of
+duplicates and missing paths, the `:rw` suffix) and `internal/policy`.
+`mount.Plan(box, resolved, adapterMounts, policy)` returns the full list.
+
+Tests: naming clashes (`~/a/x` and `~/b/x`); duplicate host paths; relative
+paths from a given working folder; all four blank and stealth combinations
+from the table in design section 7 (primary folder, modes, which mounts
+exist, refusal of `:rw` in stealth); dependency folder detection.
+
+Done: a golden file per policy combination.
+
+### M4. Docker runner and launch spec
+
+Build: `internal/docker` with the `Runner` interface, the exec
+implementation, and a Go fake that records calls. `internal/launch`:
+`BuildSpec(...) LaunchSpec` and `LaunchSpec.RunArgs() []string`.
+`internal/tools/fakedocker`.
+
+Tests: golden `docker run` argv for a normal box, a blank box, a stealth box
+(tmpfs, no state mounts), a profile with `privileged` and `docker_run_args`;
+env contains only forwarded and profile variables, even when the test sets
+other variables in the process environment.
+
+Done: the argv goldens are reviewed and committed.
+
+### M5. Claude adapter
+
+Build: `internal/harness` (interface, registry, shared types),
+`internal/harness/contract`, `internal/harness/claude`, the fixtures from
+section 3.2.
+
+Tests: the contract test on every fixture; `InitState` on a sample
+`.claude.json` (trust, MCP copy, key approval); `Mounts` with a fake host
+`~/.claude` that contains symlinks and plugins; `continued-in` following; the
+fallback to the newest transcript.
+
+Before writing `Command`, run `claude --help` in a container built from the
+harness image (M6 can be done first for this) and check that `--session-id`
+and `--resume` exist. If not, stop and ask.
+
+Done: contract tests pass for all fixtures.
+
+### M6. Images
+
+Build: `assets/docker/base.Dockerfile`, `assets/docker/claude.Dockerfile`,
+`internal/image`: content-hash tags, writing build contexts from embedded
+assets to `<cache>/build`, building only missing tags, pruning old tags,
+`images.json`, the profile layer.
+
+Tests (unit, with the fake runner): no build when all tags exist; a changed
+Dockerfile gives a new tag; the profile hash changes when a context file
+changes; pruning keeps two previous tags.
+Tests (integration): build base and claude images; `claude --version` runs
+in the container as the host UID; `python3`, `uv`, `node`, `tsc` and `rg`
+exist.
+
+Done: both test sets pass. Record the build time of an unchanged launch
+(should be well under a second).
+
+### M7. New box and resume, without tmux
+
+Build: `ai-box new --plain` and `ai-box resume --plain` through the launch
+sequence in design section 10. Exit reporting (section 13). Removal of
+leftover containers. `internal/harness/fake` and its test image.
+
+Tests (script, fake docker): `ai-box --plain` creates a box, runs docker with
+the expected argv and removes the container; a second resume of a box that is
+running fails; exit codes are passed through; ai-box's own errors exit with
+2; the exit report line for each cause.
+Tests (integration, fake harness): new, exit, resume; the transcript is
+under `boxes/<id>/state`; the resume argv contains the session.
+
+Done: you can run `ai-box --plain` by hand in a test folder and resume it.
+
+### M8. Prompt composition
+
+Build: `internal/prompt`, assets `base.md` and `claude.md`, `@`-import
+resolution for the host `CLAUDE.md`.
+
+Tests: golden composed prompts with and without host file, with profile
+parts along a chain, with `omit`; the mount list is present even with
+`omit = ["base"]`; imports, including a missing one and a cycle.
+
+Done: goldens are reviewed and committed.
+
+### M9. Environment and GitHub token
+
+Build: built-in forwarding, git identity, `internal/github` with the
+`gh auth token` provider, the token file, and the git credential helper
+config.
+
+Tests: only named variables reach the spec; the provider is skipped when the
+profile sets `GITHUB_TOKEN`; stealth gets no token by default; the credential
+helper is set for `https://github.com` only (integration: `git config
+--get-urlmatch credential.helper https://example.com` is empty).
+
+Done: tests pass.
+
+### M10. Missing mounts and the line editor
+
+Build: `internal/ui/lineedit` with Tab path completion, the missing-mount
+prompt (design section 12).
+
+Tests: completion results for a temp folder tree (unique prefix, several
+candidates, `~`); the prompt logic as a function that takes the answers as
+input, covering each option and the primary folder; the non-terminal error.
+
+Done: tests pass, and a manual check of the prompt in a terminal works.
+
+### M11. Picker, ls, show, search, transcribe
+
+Build: `internal/ui/picker`, `ls`, `show`, `search` (interactive and
+`--json`), `transcribe`, `rm`, `resume` without arguments and with `--last`.
+
+Tests: golden `ls` and `show` output (text and `--json`) for a store with a
+few boxes made from fixtures; search matches and snippets; headless search
+output without a terminal; transcript Markdown golden per fixture; picker
+model tests (filtering, Tab between this folder and all) using bubbletea's
+model update functions, without a real terminal.
+
+Done: tests pass.
+
+### M12. tmux, status bar and F1 menu
+
+Build: `internal/tmux` (generated config, private server, popup binding),
+`ai-box internal status`, `ai-box internal menu`, the restart request and the
+launcher's restart loop.
+
+Tests: golden tmux config; status line output; menu model tests for each key,
+staged changes, the stealth restrictions; launcher loop with the fake runner:
+a restart request leads to a second `Run` with the new mounts and resume
+args.
+Integration: start a box with the fake harness in tmux without attaching, add
+a mount through the menu's apply function, check the second container's
+mounts.
+
+Done: tests pass, and a manual run shows the status bar and menu.
+
+### M13. pi adapter
+
+First, run pi in its harness image by hand, make a short session, and write
+down where pi stores sessions, what they look like and which resume flag it
+uses. Compare with design section 6.3, and stop and ask if it differs. Then
+make fixtures from that session (scrubbed the same way) and build the adapter,
+the pi extension and the image layer.
+
+Tests: contract tests; the `--model` rule; integration: the pi image doesn't
+contain `claude`, and the claude image doesn't contain `pi`.
+
+Done: contract and integration tests pass.
+
+### M14. Stealth
+
+Build: the remaining stealth behaviour (no `box.json`, tmpfs state, cleanup
+on any exit, sweep of stealth containers whose launcher is gone, telemetry
+env from the adapter).
+
+Tests: script test that a stealth run leaves the data folder unchanged;
+integration: writes to the primary folder fail inside the container, the
+container is gone after the launcher is killed and a new launcher starts.
+
+Done: tests pass. If this milestone needed changes outside `policy`,
+`launch` and the adapters' `Env` and `Mounts`, write down why in the commit
+message.
+
+### M15. Background harness updates
+
+Build: `ai-box internal update`, detached start, `update_interval`,
+`--update`, offline fallback.
+
+Tests: with a fake clock and a fake `LatestVersion`: no check before the
+interval, a background check after it, `images.json` unchanged when a build
+fails, foreground build on first use.
+
+Done: tests pass.
+
+### M16. Importer
+
+Build: `cmd/ai-box-import` and `internal/importer` (design section 14).
+
+Tests: on `testdata/claude-box/`: history entries become boxes with the
+right folder, mounts and profile; orphans are skipped without `--map` and
+imported with it; a second run imports nothing; `--dry-run` writes nothing.
+After import, `ai-box ls` shows the boxes and the Claude adapter finds their
+sessions and titles.
+
+Done: tests pass. Then tell the user the tool is ready to run on the real
+`claude-box-sessions/` folder; don't run it on real data yourself.
+
+## 5. Order and parallel work
+
+M0 to M7 must be done in order. After M7, M8 to M11 are independent of each
+other. M12 needs M10 and M11. M13 needs M5 to M7. M14 needs M7 and M9. M15
+needs M6. M16 needs M5 and M11.
