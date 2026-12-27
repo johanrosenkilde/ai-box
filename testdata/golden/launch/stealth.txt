@@ -1,0 +1,61 @@
+docker \
+  run \
+  --name \
+  ai-box-6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11 \
+  -i \
+  -t \
+  --workdir \
+  /work/proj \
+  --label \
+  ai-box.box=6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11 \
+  --label \
+  ai-box.harness=claude \
+  --label \
+  ai-box.stealth=1 \
+  --mount \
+  type=bind,source=$ROOT/proj,target=/work/proj,readonly \
+  --mount \
+  type=volume,source=ai-box-stealth-6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11,target=/home/user/.claude,volume-subpath=state/.claude \
+  --mount \
+  type=bind,source=/Users/test/.claude/settings.json,target=/home/user/.claude/settings.json,readonly \
+  -e \
+  AI_BOX_GID \
+  -e \
+  AI_BOX_HARNESS \
+  -e \
+  AI_BOX_ID \
+  -e \
+  AI_BOX_PROFILE \
+  -e \
+  AI_BOX_UID \
+  -e \
+  ANTHROPIC_API_KEY \
+  -e \
+  ANTHROPIC_BASE_URL \
+  -e \
+  HOME \
+  -e \
+  LANG \
+  -e \
+  LC_ALL \
+  -e \
+  MY_FLAG \
+  -e \
+  TERM \
+  ai-box-profile-p:abc123 \
+  claude \
+  --dangerously-skip-permissions
+
+process env:
+  AI_BOX_GID=20
+  AI_BOX_HARNESS=claude
+  AI_BOX_ID=6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11
+  AI_BOX_PROFILE=p
+  AI_BOX_UID=501
+  ANTHROPIC_API_KEY=key-value
+  ANTHROPIC_BASE_URL=http://host
+  HOME=/home/user
+  LANG=en_US.UTF-8
+  LC_ALL=C
+  MY_FLAG=1
+  TERM=xterm-256color
