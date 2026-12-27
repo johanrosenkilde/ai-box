@@ -14,9 +14,9 @@ func TestUnknownWordIsUsageError(t *testing.T) {
 	}
 }
 
-func TestBareRootPrintsUsage(t *testing.T) {
+func TestHelpPrintsUsage(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := Execute(nil, strings.NewReader(""), &out, &errb); code != 0 {
+	if code := Execute([]string{"--help"}, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	if !strings.Contains(out.String(), "Usage:") {

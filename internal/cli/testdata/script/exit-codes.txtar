@@ -1,0 +1,16 @@
+env FAKEDOCKER_RUN_EXIT=3
+! ai-box new --plain
+stderr 'harness exited with code 3'
+! stderr 'error:'
+
+env FAKEDOCKER_RUN_EXIT=137
+! ai-box new --plain
+stderr 'container got SIGKILL from outside the box \(exit 137\)'
+
+# ai-box's own errors exit with 2.
+env FAKEDOCKER_RUN_EXIT=0
+! ai-box new --stealth
+stderr 'error:'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"

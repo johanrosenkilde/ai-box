@@ -1,0 +1,165 @@
+// Package fake is a test-only harness adapter. It drives a scripted shell
+// script in a test image and keeps its transcript as JSON lines. It is
+// registered only in binaries that import this package.
+package fake
+
+import (
+	"bufio"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"iter"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/config"
+	"github.com/johanrosenkilde/ai-box/internal/harness"
+	"github.com/johanrosenkilde/ai-box/internal/mount"
+)
+
+// Name is the harness name of the fake adapter.
+const Name = "fake"
+
+//go:embed layer
+var layerFS embed.FS
+
+// Adapter implements harness.Adapter for the fake harness.
+type Adapter struct{}
+
+func init() {
+	harness.Register(&Adapter{})
+	config.Harnesses = append(config.Harnesses, Name)
+}
+
+var _ harness.Adapter = (*Adapter)(nil)
+
+func (*Adapter) Name() string { return Name }
+
+func (*Adapter) Layer() harness.ImageLayer {
+	sub, err := fs.Sub(layerFS, "layer")
+	if err != nil {
+		panic(err)
+	}
+	return harness.ImageLayer{Dockerfile: "Dockerfile", FS: sub, Args: map[string]string{}}
+}
+
+func (*Adapter) LatestVersion(context.Context) (string, error) { return "1", nil }
+
+func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) error {
+	return os.MkdirAll(filepath.Join(stateDir, ".fake"), 0o755)
+}
+
+func (*Adapter) Mounts(lc harness.LaunchContext) ([]mount.Mount, error) {
+	return []mount.Mount{{
+		Host: filepath.Join(lc.StateDir, ".fake"), Box: "/home/user/.fake", Mode: mount.RW, Kind: mount.KindState,
+	}}, nil
+}
+
+func (*Adapter) PromptPath() string { return "/home/user/.fake/prompt.md" }
+
+func (*Adapter) Command(lc harness.LaunchContext) []string {
+	argv := []string{"fake-harness"}
+	switch {
+	case lc.Resume:
+		argv = append(argv, "--resume", lc.SessionID)
+	default:
+		argv = append(argv, "--session-id", lc.SessionID)
+	}
+	if lc.Box != nil {
+		argv = append(argv, lc.Box.HarnessArgs...)
+	}
+	return argv
+}
+
+func (*Adapter) Env(lc harness.LaunchContext) map[string]string {
+	env := map[string]string{}
+	if lc.Policy.Stealth {
+		env["FAKE_TELEMETRY"] = "off"
+	}
+	return env
+}
+
+func (*Adapter) Session(stateDir string) (harness.Session, bool, error) {
+	files, err := filepath.Glob(filepath.Join(stateDir, ".fake", "*.jsonl"))
+	if err != nil || len(files) == 0 {
+		return harness.Session{}, false, err
+	}
+	var best string
+	var bestTime time.Time
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && (best == "" || info.ModTime().After(bestTime)) {
+			best, bestTime = f, info.ModTime()
+		}
+	}
+	return harness.Session{ID: strings.TrimSuffix(filepath.Base(best), ".jsonl"), Files: []string{best}}, true, nil
+}
+
+type line struct {
+	Role string    `json:"role"`
+	Text string    `json:"text"`
+	Time time.Time `json:"time"`
+}
+
+func (a *Adapter) Title(s harness.Session) (string, error) {
+	for m, err := range a.Messages(s) {
+		if err != nil {
+			return "", err
+		}
+		if m.Role == "user" {
+			return m.Text, nil
+		}
+	}
+	return "", nil
+}
+
+func (*Adapter) Messages(s harness.Session) iter.Seq2[harness.Message, error] {
+	return func(yield func(harness.Message, error) bool) {
+		if len(s.Files) == 0 {
+			return
+		}
+		f, err := os.Open(s.Files[0])
+		if err != nil {
+			yield(harness.Message{}, err)
+			return
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			var l line
+			if json.Unmarshal(sc.Bytes(), &l) != nil {
+				continue
+			}
+			if !yield(harness.Message{Role: l.Role, Text: l.Text, Time: l.Time}, nil) {
+				return
+			}
+		}
+	}
+}
+
+// Status reads the file that the fake harness script keeps.
+func (*Adapter) Status(stateDir string) (harness.Status, error) {
+	p := filepath.Join(stateDir, ".fake", "status")
+	data, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return harness.Status{State: "unknown"}, nil
+	}
+	if err != nil {
+		return harness.Status{}, err
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return harness.Status{}, err
+	}
+	st := harness.Status{State: "unknown", Updated: info.ModTime().UTC()}
+	if s := strings.TrimSpace(string(data)); s == "busy" || s == "idle" {
+		st.State = s
+	}
+	return st, nil
+}
+
+func (*Adapter) Relocate(stateDir, oldBox, newBox string) error { return nil }

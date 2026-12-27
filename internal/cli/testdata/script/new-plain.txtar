@@ -1,0 +1,17 @@
+# A new box runs docker with the expected argv and removes the container.
+cd proj
+ai-box new --plain --title hello
+stderr 'harness exited normally \(code 0\)'
+stderr 'continue with: ai-box resume'
+
+# The docker calls, in order.
+grep '"args":\["run","--name","ai-box-[0-9a-f-]+"' $WORK/docker.log
+grep '"args":\["rm","-f","ai-box-' $WORK/docker.log
+grep '"--workdir","/work/proj"' $WORK/docker.log
+grep 'fake-harness","--session-id"' $WORK/docker.log
+
+# The box is recorded.
+exists $AI_BOX_DATA/images.json
+-- config/config.toml --
+[profiles.default]
+harness = "fake"

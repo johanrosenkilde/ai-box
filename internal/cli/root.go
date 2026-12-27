@@ -2,9 +2,13 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
@@ -19,20 +23,22 @@ const ExitCodeOwnError = 2
 
 // NewRoot builds the root command writing to the given streams.
 func NewRoot(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
+	var o newOptions
 	root := &cobra.Command{
-		Use:           "ai-box",
+		Use:           "ai-box [flags] [-- HARNESS ARGS...]",
 		Short:         "Run a coding agent in a Docker container",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
+		Args:          allowDash,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
+			return runNew(cmd, args, &o)
 		},
 	}
+	o.addFlags(root)
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newProfilesCmd())
+	root.AddCommand(newNewCmd(), newResumeCmd(), newProfilesCmd())
 	return root
 }
 
@@ -40,7 +46,9 @@ func NewRoot(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := NewRoot(stdin, stdout, stderr)
 	root.SetArgs(args)
-	if err := root.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := root.ExecuteContext(ctx); err != nil {
 		var ee *ExitError
 		if errors.As(err, &ee) {
 			return ee.Code
