@@ -26,7 +26,7 @@ including its tests, before starting the next.
 Stop, write down what you found, and ask the user when:
 
 - A harness doesn't behave as the design says. For example, a flag like
-  `--session-id` doesn't exist, or the session files are somewhere else.
+  `--resume` doesn't exist, or the session files are somewhere else.
 - A test can only pass if you weaken what it checks.
 - The design is ambiguous on something that affects `box.json`, the config
   file format or the CLI syntax. These are hard to change later.
@@ -161,7 +161,11 @@ duplicates and missing paths, the `:rw` suffix) and `internal/policy`.
 Tests: naming clashes (`~/a/x` and `~/b/x`); duplicate host paths; relative
 paths from a given working folder; all four blank and stealth combinations
 from the table in design section 7 (primary folder, modes, which mounts
-exist, refusal of `:rw` in stealth); dependency folder detection.
+exist); a profile `file` mount with `--blank` is an error; a profile `rw`
+mount with `--stealth` is an error; explicit `-m` mounts, including
+`-m PATH:rw` in stealth, are allowed; harness config mounts stay in blank
+boxes; `command` and `env` mount sources pass both checks; dependency folder
+detection.
 
 Done: a golden file per policy combination.
 
@@ -192,23 +196,36 @@ fallback to the newest transcript.
 
 Before writing `Command`, run `claude --help` in a container built from the
 harness image (M6 can be done first for this) and check that `--session-id`
-and `--resume` exist. If not, stop and ask.
+and `--resume` exist. If `--session-id` is missing, implement the fallback
+from design section 6.2, which reads the session ID from
+`.claude/sessions/<pid>.json`, and test it with a fixture status file. If
+`--resume` is missing, stop and ask.
 
 Done: contract tests pass for all fixtures.
 
 ### M6. Images
 
 Build: `assets/docker/base.Dockerfile`, `assets/docker/claude.Dockerfile`,
-`internal/image`: content-hash tags, writing build contexts from embedded
-assets to `<cache>/build`, building only missing tags, pruning old tags,
-`images.json`, the profile layer.
+`assets/docker/entrypoint.sh`, `internal/image`: content-hash tags, writing
+build contexts from embedded assets to `<cache>/build`, building only missing
+tags, pruning old tags, `images.json`, the profile layer, and the
+`base_dockerfile` config key. The harness layer and the entrypoint must follow
+the base image contract in design section 8.1: no `apt`, `apk` or other
+package manager, and the user is created by writing `/etc/passwd` and
+`/etc/group` directly.
 
 Tests (unit, with the fake runner): no build when all tags exist; a changed
 Dockerfile gives a new tag; the profile hash changes when a context file
-changes; pruning keeps two previous tags.
+changes; pruning keeps two previous tags; `base_dockerfile` replaces the
+embedded base and its content changes the base tag; `claude.Dockerfile` and
+`entrypoint.sh` contain no `apt`, `apk`, `useradd` or `adduser`.
 Tests (integration): build base and claude images; `claude --version` runs
 in the container as the host UID; `python3`, `uv`, `node`, `tsc` and `rg`
-exist.
+exist; the entrypoint works for a UID and GID that differ from the test
+runner's. Alternative base: `test/integration/testdata/alpine-base.Dockerfile`
+is a minimal Alpine image that installs only `nodejs`, `npm`, `bash`, `sudo`
+and `git`. With it set as `base_dockerfile`, the claude harness layer builds,
+and `claude --version` runs as the host UID.
 
 Done: both test sets pass. Record the build time of an unchanged launch
 (should be well under a second).
@@ -283,7 +300,8 @@ Build: `internal/tmux` (generated config, private server, popup binding),
 launcher's restart loop.
 
 Tests: golden tmux config; status line output; menu model tests for each key,
-staged changes, the stealth restrictions; launcher loop with the fake runner:
+staged changes, the warning in stealth that a restart starts a new
+conversation; launcher loop with the fake runner:
 a restart request leads to a second `Run` with the new mounts and resume
 args.
 Integration: start a box with the fake harness in tmux without attaching, add
@@ -330,7 +348,23 @@ fails, foreground build on first use.
 
 Done: tests pass.
 
-### M16. Importer
+### M16. Move
+
+Build: `Relocate` in the Claude adapter (and later pi), `ai-box move` with
+`--keep-old` and the question asked in a terminal (design section 9).
+
+Tests: `Relocate` on a fixture moves the transcript, sidecar folder and memory
+folder to the new encoded path, and the contract test then finds the session
+there; `Relocate` refuses when the target already holds the same session ID;
+`move` to a folder with the same name changes only the host path; `move` to a
+folder with another name changes the box path and calls `Relocate`;
+`--keep-old` adds the old folder as an `rw` mount; `move` refuses a running
+box and a blank box. Script test: after `move`, `ai-box resume` runs docker
+with the new mount and the resume argv for the same session.
+
+Done: tests pass.
+
+### M17. Importer
 
 Build: `cmd/ai-box-import` and `internal/importer` (design section 14).
 
@@ -347,4 +381,4 @@ Done: tests pass. Then tell the user the tool is ready to run on the real
 
 M0 to M7 must be done in order. After M7, M8 to M11 are independent of each
 other. M12 needs M10 and M11. M13 needs M5 to M7. M14 needs M7 and M9. M15
-needs M6. M16 needs M5 and M11.
+needs M6. M16 needs M5 and M7. M17 needs M5 and M11.
