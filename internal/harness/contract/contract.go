@@ -90,7 +90,8 @@ func RunContract(t *testing.T, a harness.Adapter, fixtures []Fixture, cmds Comma
 				}
 				sb.WriteString(m.Role + "\t" + strings.ReplaceAll(m.Text, "\n", "\\n") + "\n")
 			}
-			if sb.Len() == 0 {
+			// A box with only injected records has no title and no messages.
+			if sb.Len() == 0 && f.Title != "" {
 				t.Fatalf("no messages")
 			}
 			testutil.Golden(t, a.Name()+"/"+f.Name+".messages.txt", sb.String(), nil)
