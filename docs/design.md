@@ -148,6 +148,7 @@ The overrides exist mainly so that tests can run against temporary folders.
   boxes/<id>/
     box.json                properties (section 3.2)
     lock                    held with flock by the launcher while running
+    update.lock             held briefly by writers of box.json (section 11)
     running.json            present while running (section 3.3)
     status/status.json      harness status for other programs (section 3.4)
     state/                  harness state, owned by the adapter
@@ -821,6 +822,10 @@ ai-box profiles
 ai-box rm [-y] BOX...
 ```
 
+The hidden `ai-box internal` commands are run by ai-box itself: `status`,
+`menu` and `harnesses`, which lists the adapters that the binary has
+registered.
+
 - Flags follow POSIX and GNU conventions through cobra. A word that isn't a
   known subcommand or a flag is a usage error. Everything after `--` goes to
   the harness unchanged.
@@ -902,18 +907,25 @@ Its labels are `ai-box.box`, `ai-box.harness` and `ai-box.stealth`.
 
 When stdin and stdout are terminals, tmux 3.2 or later is installed and
 `--plain` isn't given, the container runs in a private tmux server
-(`tmux -L ai-box-<id>`) with a generated config. The config doesn't depend on
-the user's tmux config, and it works inside an outer tmux. F1 is the only key
-binding. Mouse scrolling, a large scrollback, OSC 52 copying, Shift+Enter and
-Ctrl+Enter work. When the harness exits with an error, its last screen is
-printed after tmux closes.
+(`tmux -L ai-box-<id>`) with a generated config. Without a usable tmux, ai-box
+warns and runs plain. The config doesn't depend on the user's tmux config, and
+it works inside an outer tmux. F1 is the only key binding. Mouse scrolling, a
+large scrollback, OSC 52 copying, Shift+Enter and Ctrl+Enter work.
 
-The status bar shows the title, the primary folder's name, the profile and
-`F1 Menu`. It refreshes every five seconds by running
+The pane runs a small script that sources the container's environment from a
+private file in the run folder, runs `docker run`, records the exit code and
+signals the launcher. The pane stays after the container exits
+(`remain-on-exit`), so a restart replaces the container in the same pane and
+the user's terminal doesn't flicker. When the harness exits with an error, the
+script saves the pane's last screen, and the launcher prints it after tmux
+closes.
+
+The status bar shows the title, the primary folder's name, the profile, the
+harness state and `F1 Menu`. It refreshes every five seconds by running
 `ai-box internal status <id>`, which reads `box.json` and the status file and
 prints the line. The launcher's poll (section 3.4) copies the harness title
-into `box.json` when `title_source` is `harness`. The terminal window title is the
-box title.
+into `box.json` when `title_source` is `harness`. The terminal window title is
+the box title, from `ai-box internal status --title <id>`.
 
 F1 opens `ai-box internal menu <id>` in a tmux popup:
 
@@ -929,12 +941,19 @@ F1 opens `ai-box internal menu <id>` in a tmux popup:
 | Enter | Apply staged changes and restart. |
 | Esc, F1, Q | Discard staged changes. |
 
-The menu shows the box ID and staged changes in red. Enter checks the changes
-again, writes them to `box.json` and a `restart` request file in the run
-folder, then stops the container. The launcher sees the request, builds a new
-spec, detects the repo again, and starts a new container that resumes the same
-conversation. Packages
-installed in the container and files in `/tmp` are lost, and the menu says so.
+The menu shows the box ID and staged changes in red. Enter with nothing staged
+closes the menu. Otherwise it checks the changes again, writes them to
+`box.json` and a `restart` request file in the run folder, then stops the
+container with `docker stop`. The launcher sees the request, reloads
+`box.json`, resolves the profile again when it changed, detects the repo again
+(`Launcher.RefreshRepo`), builds a new spec and starts a new container. The
+new container resumes the same conversation, because the launcher finds the
+box's session through the adapter, as on a resume. Packages installed in the
+container and files in `/tmp` are lost, and the menu says so.
+
+The launcher and the menu both change `box.json` while a box runs. Both use
+`Store.Update`, which loads the box, applies a function and saves it under a
+file lock, so that neither overwrites the other's change.
 
 ## 12. Missing mounts on resume
 

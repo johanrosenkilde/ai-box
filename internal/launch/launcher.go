@@ -59,6 +59,10 @@ type Launcher struct {
 
 	// Hooks for the parts of a launch that run alongside the container.
 	Status StatusOptions
+
+	// NewFrontend makes the frontend that runs the containers of a box. When
+	// nil, docker runs in the launcher's own terminal.
+	NewFrontend func(boxID string) Frontend
 }
 
 // NewRequest is `ai-box new`.
@@ -395,7 +399,54 @@ func (l *Launcher) materialize(ctx context.Context, plan []mount.Mount) ([]mount
 	return out, nil
 }
 
-// run is the launch sequence from the run folder to the exit report.
+// Frontend runs a container where the user sees it. The plain frontend
+// connects docker to the launcher's own terminal, and the tmux frontend runs
+// it in a private tmux server.
+type Frontend interface {
+	// Run runs the container to its end and returns its exit code. It can
+	// be called again after it returns, which restarts the container in the
+	// same terminal.
+	Run(ctx context.Context, spec docker.RunSpec) (int, error)
+	// Close releases the terminal and returns text to print afterwards,
+	// such as the last screen of a failed harness.
+	Close() string
+}
+
+type plainFrontend struct{ l *Launcher }
+
+func (f plainFrontend) Run(ctx context.Context, spec docker.RunSpec) (int, error) {
+	return f.l.Docker.Run(ctx, spec, docker.IO{In: f.l.Stdin, Out: f.l.Stdout, Err: f.l.Stderr})
+}
+
+func (plainFrontend) Close() string { return "" }
+
+func (l *Launcher) frontend(id string) Frontend {
+	if l.NewFrontend != nil {
+		return l.NewFrontend(id)
+	}
+	return plainFrontend{l}
+}
+
+// RestartFile is the request file that the F1 menu writes in the run folder
+// to ask the launcher for a restart.
+func RestartFile(runDir string) string { return filepath.Join(runDir, "restart") }
+
+// RequestRestart asks the launcher of a running box to restart its
+// container, and stops the container. The launcher then builds a new spec
+// from box.json and resumes the same conversation.
+func RequestRestart(ctx context.Context, d docker.Runner, p paths.Paths, id string) error {
+	runDir := p.RunDir(id)
+	if _, err := os.Stat(runDir); err != nil {
+		return fmt.Errorf("box %s is not running", ShortID(id))
+	}
+	if err := os.WriteFile(RestartFile(runDir), nil, 0o600); err != nil {
+		return err
+	}
+	return d.Stop(ctx, ContainerName(id))
+}
+
+// run is the launch sequence from the run folder to the exit report. It
+// starts the container again for as long as the F1 menu asks for restarts.
 func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 	b := ln.b
 	runDir := l.Paths.RunDir(b.ID)
@@ -407,6 +458,61 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 	}
 	defer os.RemoveAll(runDir)
 
+	fe := l.frontend(b.ID)
+	closed := false
+	closeFrontend := func() {
+		if !closed {
+			closed = true
+			if screen := fe.Close(); screen != "" {
+				fmt.Fprint(l.Stderr, screen)
+			}
+		}
+	}
+	defer closeFrontend()
+
+	started := false
+	for {
+		spec, lc, err := l.prepare(ctx, ln, runDir)
+		if err != nil {
+			return 0, err
+		}
+		ln.started = true
+		if err := l.markRunning(ln, spec.Name, lc.SessionID); err != nil {
+			return 0, err
+		}
+		if !started {
+			started = true
+			defer l.Store.ClearRunning(b.ID)
+		}
+
+		stop := l.startStatus(ctx, ln, lc)
+		code, runErr := fe.Run(ctx, spec.RunSpec())
+		stop()
+
+		if runErr == nil && ctx.Err() == nil && l.takeRestartRequest(runDir) {
+			l.releaseContainer(spec.Name)
+			if err := l.reload(ln); err != nil {
+				return 0, err
+			}
+			if err := l.reprofile(ctx, ln); err != nil {
+				return 0, err
+			}
+			ln.isNew = false
+			l.infof("restarting with the changes from the menu")
+			continue
+		}
+		closeFrontend()
+		l.finish(ln, spec.Name, code, runErr)
+		if runErr != nil {
+			return 0, runErr
+		}
+		return code, nil
+	}
+}
+
+// prepare builds the launch spec for one run of the container.
+func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (LaunchSpec, harness.LaunchContext, error) {
+	b := ln.b
 	stateDir := l.Store.StateDir(b.ID)
 	lc := harness.LaunchContext{
 		Box: b, StateDir: stateDir, RunDir: runDir, Policy: ln.pol, Host: l.Host,
@@ -414,7 +520,7 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 	}
 	if !ln.isNew {
 		if s, ok, err := ln.adapter.Session(stateDir); err != nil {
-			return 0, fmt.Errorf("finding the session: %w", err)
+			return LaunchSpec{}, lc, fmt.Errorf("finding the session: %w", err)
 		} else if ok {
 			lc.Resume, lc.SessionID = true, s.ID
 		}
@@ -424,27 +530,27 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 
 	adapterMounts, err := ln.adapter.Mounts(lc)
 	if err != nil {
-		return 0, err
+		return LaunchSpec{}, lc, err
 	}
 	plan, err := mount.Plan(mount.Input{
 		Box: b, Profile: ln.prof, Adapter: adapterMounts, Policy: ln.pol, RunDir: runDir, StateDir: stateDir,
 	})
 	if err != nil {
-		return 0, err
+		return LaunchSpec{}, lc, err
 	}
 	extra, extraEnv, err := l.prepareRunFolder(ctx, ln, lc, plan)
 	if err != nil {
-		return 0, err
+		return LaunchSpec{}, lc, err
 	}
 	plan = append(plan, extra...)
 	mounts, err := l.materialize(ctx, plan)
 	if err != nil {
-		return 0, err
+		return LaunchSpec{}, lc, err
 	}
 
 	res, err := l.Images.Ensure(ctx, image.Request{Adapter: ln.adapter, Profile: ln.prof, BaseDockerfile: l.Config.BaseDockerfile})
 	if err != nil {
-		return 0, err
+		return LaunchSpec{}, lc, err
 	}
 
 	adapterEnv := ln.adapter.Env(lc)
@@ -458,34 +564,68 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 		Command: command, TTY: l.TTY, HostEnv: l.HostEnv, Secrets: ln.secrets,
 		AdapterEnv: adapterEnv, Extra: extraEnv, UID: l.Host.UID, GID: l.Host.GID,
 	})
-	if err != nil {
-		return 0, err
-	}
+	return spec, lc, err
+}
 
-	ln.started = true
+// markRunning records the start of a run in box.json and running.json.
+func (l *Launcher) markRunning(ln *launch, container, session string) error {
+	b := ln.b
 	b.LastActiveAt = time.Now().UTC()
-	if lc.SessionID != b.SessionID {
-		b.SessionID = lc.SessionID
-	}
+	b.SessionID = session
 	if err := l.Store.Save(b); err != nil {
-		return 0, err
+		return err
 	}
-	if err := l.Store.WriteRunning(b.ID, box.Running{
-		PID: os.Getpid(), Container: spec.Name, StartedAt: time.Now().UTC(), Profile: ln.prof.Name,
-	}); err != nil {
-		return 0, err
-	}
-	defer l.Store.ClearRunning(b.ID)
+	return l.Store.WriteRunning(b.ID, box.Running{
+		PID: os.Getpid(), Container: container, StartedAt: time.Now().UTC(), Profile: ln.prof.Name,
+	})
+}
 
-	stop := l.startStatus(ctx, ln, lc)
-	code, runErr := l.Docker.Run(ctx, spec.RunSpec(), docker.IO{In: l.Stdin, Out: l.Stdout, Err: l.Stderr})
-	stop()
-
-	l.finish(ln, spec.Name, code, runErr)
-	if runErr != nil {
-		return 0, runErr
+func (l *Launcher) takeRestartRequest(runDir string) bool {
+	if err := os.Remove(RestartFile(runDir)); err != nil {
+		return false
 	}
-	return code, nil
+	return true
+}
+
+// reload replaces the box in memory with box.json, which the F1 menu and the
+// status poll change while the box runs.
+func (l *Launcher) reload(ln *launch) error {
+	fresh, err := l.Store.Load(ln.b.ID)
+	if err != nil {
+		return err
+	}
+	*ln.b = *fresh
+	return nil
+}
+
+// reprofile resolves the profile of the box again after a restart, because
+// the menu can change it.
+func (l *Launcher) reprofile(ctx context.Context, ln *launch) error {
+	if ln.prof.Name == ln.b.Profile {
+		return nil
+	}
+	prof, adapter, err := l.profile(ln.b.Profile)
+	if err != nil {
+		return err
+	}
+	if prof.Harness != ln.b.Harness {
+		return fmt.Errorf("profile %q uses the %s harness, but the box uses %s", prof.Name, prof.Harness, ln.b.Harness)
+	}
+	secrets, err := l.resolveSecrets(ctx, prof)
+	if err != nil {
+		return err
+	}
+	ln.prof, ln.adapter, ln.secrets = prof, adapter, secrets
+	return nil
+}
+
+// releaseContainer inspects the container of a finished run and removes it.
+func (l *Launcher) releaseContainer(container string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := l.Docker.Remove(ctx, container); err != nil {
+		l.warnf("removing container %s: %v", container, err)
+	}
 }
 
 // finish inspects and removes the container, prints the exit report and
@@ -506,6 +646,9 @@ func (l *Launcher) finish(ln *launch, container string, code int, runErr error) 
 	}
 
 	l.finishStatus(ln)
+	if err := l.reload(ln); err != nil {
+		l.warnf("reading box: %v", err)
+	}
 	stateDir := l.Store.StateDir(b.ID)
 	if s, ok, err := ln.adapter.Session(stateDir); err == nil && ok {
 		if s.ID != "" {

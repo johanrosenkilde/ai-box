@@ -142,6 +142,17 @@ func (e *Exec) Inspect(ctx context.Context, container string) (ContainerState, e
 	return ContainerState(raw), nil
 }
 
+func (e *Exec) Stop(ctx context.Context, container string) error {
+	_, stderr, err := e.output(ctx, "stop", "--time", "10", container)
+	if err != nil && strings.Contains(stderr, "No such container") {
+		return nil
+	}
+	return err
+}
+
+// Path is the docker executable that Exec runs.
+func (e *Exec) Path() string { return e.binary() }
+
 func (e *Exec) Remove(ctx context.Context, container string) error {
 	_, stderr, err := e.output(ctx, "rm", "-f", container)
 	if err != nil && strings.Contains(stderr, "No such container") {

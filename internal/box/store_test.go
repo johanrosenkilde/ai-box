@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -236,5 +237,40 @@ func TestInvalidIDs(t *testing.T) {
 	}
 	if _, err := s.Lock("../etc"); err == nil {
 		t.Fatalf("lock of invalid id should fail")
+	}
+}
+
+func TestUpdateKeepsConcurrentChanges(t *testing.T) {
+	s := newStore(t)
+	b, err := s.Create(sample())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 20
+	wantMounts, wantArgs := len(b.Mounts)+n/2, len(b.HarnessArgs)+n/2
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Update(b.ID, func(b *Box) {
+				if i%2 == 0 {
+					b.Mounts = append(b.Mounts, Mount{Host: "/m", Box: "/work/m", Mode: ModeRO})
+				} else {
+					b.HarnessArgs = append(b.HarnessArgs, "x")
+				}
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ := s.Load(b.ID)
+	if len(got.Mounts) != wantMounts || len(got.HarnessArgs) != wantArgs {
+		t.Errorf("lost updates: %d mounts, %d args", len(got.Mounts), len(got.HarnessArgs))
+	}
+	if _, err := s.Update("nope", func(*Box) {}); err == nil {
+		t.Error("updating a missing box succeeded")
 	}
 }

@@ -147,6 +147,34 @@ func (s *Store) write(b *Box) error {
 	return writeFileAtomic(filepath.Join(s.Dir(b.ID), "box.json"), append(data, '\n'))
 }
 
+// Update loads the box, applies fn and saves it, while holding a lock that
+// other processes take for their own updates. The launcher and the F1 menu
+// both change box.json while a box runs, and this keeps their changes from
+// overwriting each other.
+func (s *Store) Update(id string, fn func(*Box)) (*Box, error) {
+	if !validID(id) {
+		return nil, ErrNotFound
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir(id), "update.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	b, err := s.Load(id)
+	if err != nil {
+		return nil, err
+	}
+	fn(b)
+	if err := s.Save(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
 // Touch sets last_active_at to now and saves the box.
 func (s *Store) Touch(b *Box) error {
 	b.LastActiveAt = s.now()

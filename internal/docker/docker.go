@@ -63,6 +63,9 @@ type Runner interface {
 	// exited with a code gives that code and a nil error.
 	Run(ctx context.Context, s RunSpec, io IO) (exitCode int, err error)
 	Inspect(ctx context.Context, container string) (ContainerState, error)
+	// Stop asks a running container to stop, and kills it after a grace
+	// period. A missing or stopped container is not an error.
+	Stop(ctx context.Context, container string) error
 	Remove(ctx context.Context, container string) error
 	Exec(ctx context.Context, container string, cmd []string, io IO) (int, error)
 	List(ctx context.Context, labels map[string]string) ([]Container, error)

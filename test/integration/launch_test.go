@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/status"
+	"github.com/johanrosenkilde/ai-box/internal/tmux"
 )
 
 type fakeRig struct {
@@ -191,5 +193,117 @@ func TestGitCredentialHelperIsForGitHubOnly(t *testing.T) {
 	out, _ := run("printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill")
 	if !strings.Contains(out, "password=ghp_integration") {
 		t.Errorf("credential fill: %q", out)
+	}
+}
+
+// dockerOut runs docker and returns its trimmed output.
+func dockerOut(args ...string) string {
+	out, _ := exec.Command("docker", args...).Output()
+	return strings.TrimSpace(string(out))
+}
+
+// TestTmuxRestartWithNewMounts runs a box in a detached tmux session, adds a
+// mount the way the F1 menu does, and checks that a second container starts
+// with the mount and resumes the same session.
+func TestTmuxRestartWithNewMounts(t *testing.T) {
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux is not installed")
+	}
+	f := newFakeRig(t, "[profiles.default.env]\nFAKE_SLEEP = \"120\"\n")
+	r := docker.NewExec()
+	f.l.NewFrontend = func(id string) launch.Frontend {
+		return tmux.New(tmux.Options{
+			Tmux: tmuxBin, Docker: r.Path(), Self: "/usr/bin/true", BoxID: id,
+			Dir: filepath.Join(f.p.RunDir(id), "tmux"), Cwd: f.proj, Env: os.Environ(),
+		})
+	}
+	f.l.TTY = true
+	extra, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := f.l.New(context.Background(), launch.NewRequest{})
+		done <- result{code, err}
+	}()
+	var id string
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for range 240 {
+			if cond() {
+				return
+			}
+			select {
+			case res := <-done:
+				t.Fatalf("launcher ended while waiting for %s: %+v\n%s", what, res, f.stderr)
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+		t.Fatalf("timeout waiting for %s\n%s", what, f.stderr)
+	}
+	containerID := func() string {
+		return dockerOut("inspect", "--format", "{{.Id}}", launch.ContainerName(id))
+	}
+	waitFor("the first container", func() bool {
+		all, _ := f.l.Store.List()
+		if len(all) == 1 {
+			id = all[0].ID
+		}
+		return id != "" && containerID() != "" && dockerOut("inspect", "--format", "{{.State.Running}}", launch.ContainerName(id)) == "true"
+	})
+	first := containerID()
+	if strings.Contains(dockerOut("inspect", "--format", "{{json .Mounts}}", launch.ContainerName(id)), extra) {
+		t.Fatal("the extra mount is there before it was added")
+	}
+
+	if _, err := f.l.Store.Update(id, func(b *box.Box) {
+		b.Mounts = append(b.Mounts, box.Mount{Host: extra, Box: "/work/extra", Mode: box.ModeRW})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := launch.RequestRestart(context.Background(), r, f.p, id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the second container", func() bool {
+		c := containerID()
+		return c != "" && c != first && dockerOut("inspect", "--format", "{{.State.Running}}", launch.ContainerName(id)) == "true"
+	})
+	mounts := dockerOut("inspect", "--format", "{{json .Mounts}}", launch.ContainerName(id))
+	if !strings.Contains(mounts, extra) {
+		t.Errorf("mounts of the second container: %s", mounts)
+	}
+	b := f.onlyBox(t)
+	inv, err := os.ReadFile(filepath.Join(f.l.Store.StateDir(id), ".fake", "invocations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("new %s\nresume %s\n", b.SessionID, b.SessionID); string(inv) != want {
+		t.Errorf("invocations = %q, want %q", inv, want)
+	}
+
+	// Stopping without a request ends the box.
+	if err := r.Stop(context.Background(), launch.ContainerName(id)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-done:
+		if res.err != nil || res.code == 0 {
+			t.Errorf("result after stop: %+v\n%s", res, f.stderr)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the launcher did not end after the stop")
+	}
+	if dockerOut("ps", "-a", "-q", "--filter", "label=ai-box.box="+id) != "" {
+		t.Error("a container of the box is left")
+	}
+	if !strings.Contains(f.stderr.String(), "restarting") {
+		t.Errorf("stderr:\n%s", f.stderr)
 	}
 }

@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/termutil"
+	"github.com/johanrosenkilde/ai-box/internal/tmux"
 )
 
 // newOptions holds the flags of `ai-box new`.
@@ -74,7 +77,7 @@ func runNew(cmd *cobra.Command, args []string, o *newOptions) error {
 	if err != nil {
 		return err
 	}
-	l, err := newLauncher(cmd)
+	l, err := newLauncher(cmd, o.plain)
 	if err != nil {
 		return err
 	}
@@ -117,7 +120,7 @@ func newResumeCmd() *cobra.Command {
 				}
 				ref = b.ID
 			}
-			return resumeBox(cmd, ref, profile)
+			return resumeBox(cmd, ref, profile, plain)
 		},
 	}
 	cmd.Flags().StringVarP(&profile, "profile", "p", "", "profile to use")
@@ -145,8 +148,8 @@ func lastBox(cmd *cobra.Command, store *box.Store) (*box.Box, error) {
 	return nil, fmt.Errorf("no stopped box for the repo %s", cur.ID)
 }
 
-func resumeBox(cmd *cobra.Command, ref, profile string) error {
-	l, err := newLauncher(cmd)
+func resumeBox(cmd *cobra.Command, ref, profile string, plain bool) error {
+	l, err := newLauncher(cmd, plain)
 	if err != nil {
 		return err
 	}
@@ -164,8 +167,10 @@ func exitWith(code int, err error) error {
 	return nil
 }
 
-// newLauncher wires the launcher to the real host.
-func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
+// newLauncher wires the launcher to the real host. With a terminal on stdin
+// and stdout, and tmux 3.2 or later installed, the box runs in tmux unless
+// plain is set.
+func newLauncher(cmd *cobra.Command, plain bool) (*launch.Launcher, error) {
 	p, err := paths.FromEnv()
 	if err != nil {
 		return nil, err
@@ -198,7 +203,7 @@ func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
 	if in, ok := cmd.InOrStdin().(*os.File); ok && tty {
 		prompter = &launch.TerminalPrompter{In: in, Out: stderr, Home: home}
 	}
-	return &launch.Launcher{
+	l := &launch.Launcher{
 		Prompter: prompter,
 		Paths:    p,
 		Store:    box.NewStore(p.BoxesDir()),
@@ -215,5 +220,37 @@ func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
 		Stdout:  cmd.OutOrStdout(),
 		Stderr:  stderr,
 		TTY:     tty,
-	}, nil
+	}
+	if tty && !plain {
+		useTmux(cmd, l, runner)
+	}
+	return l, nil
+}
+
+// useTmux makes the launcher run boxes in tmux, or warns and keeps the plain
+// frontend when tmux can't be used.
+func useTmux(cmd *cobra.Command, l *launch.Launcher, runner *docker.Exec) {
+	stderr := cmd.ErrOrStderr()
+	bin, err := exec.LookPath("tmux")
+	if err == nil {
+		err = tmux.Available(cmd.Context(), bin)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "warn: running without tmux (%v); the F1 menu is not available\n", err)
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "warn: running without tmux: %v\n", err)
+		return
+	}
+	in, _ := cmd.InOrStdin().(*os.File)
+	l.TTY = true
+	l.NewFrontend = func(id string) launch.Frontend {
+		return tmux.New(tmux.Options{
+			Tmux: bin, Docker: runner.Path(), Self: self, BoxID: id,
+			Dir: filepath.Join(l.Paths.RunDir(id), "tmux"), Cwd: l.Cwd, Env: os.Environ(),
+			Attach: true, Stdin: in, Stdout: cmd.OutOrStdout(), Stderr: stderr,
+		})
+	}
 }

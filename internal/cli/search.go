@@ -128,5 +128,5 @@ func searchPicker(cmd *cobra.Command, rows []Row, matches map[string][]search.Ma
 	if err != nil {
 		return err
 	}
-	return resumeBox(cmd, it.ID, "")
+	return resumeBox(cmd, it.ID, "", false)
 }

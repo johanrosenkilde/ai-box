@@ -373,9 +373,11 @@ Tests: golden tmux config; status line output; menu model tests for each key,
 staged changes; launcher loop with the fake runner:
 a restart request leads to a second `Run` with the new mounts and resume
 args.
-Integration: start a box with the fake harness in tmux without attaching, add
-a mount through the menu's apply function, check the second container's
-mounts.
+Integration: start a box with the fake harness in a detached tmux session, add
+a mount the way the menu's apply function does (`Store.Update` and
+`launch.RequestRestart`), check the second container's mounts and that it
+resumes the same session. The tmux tests use a private socket per test and
+skip when tmux 3.2 or later is missing.
 Manual check in a real Claude box: a folder added with F1 is trusted after
 the restart, so Claude Code doesn't ask about it. `InitState` trusts `/work`
 and the box path of each mount at creation; if Claude Code doesn't treat

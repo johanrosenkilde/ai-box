@@ -113,6 +113,10 @@ func (f *Fake) Inspect(_ context.Context, container string) (ContainerState, err
 	return ContainerState{Status: "exited", ExitCode: f.RunExit}, nil
 }
 
+func (f *Fake) Stop(_ context.Context, container string) error {
+	return f.record("Stop", container)
+}
+
 func (f *Fake) Remove(_ context.Context, container string) error {
 	if err := f.record("Remove", container); err != nil {
 		return err

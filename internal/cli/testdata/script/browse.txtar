@@ -67,6 +67,12 @@ ai-box rm --yes bbbb
 ai-box ls
 ! stdout 'bbbbbbbb'
 
+# The status bar line and the window title of a box.
+ai-box internal status aaaa
+stdout '^first box \| one \| default \| stopped$'
+ai-box internal status --title aaaa
+stdout '^first box$'
+
 # resume without a box needs a terminal.
 ! ai-box resume
 stderr 'a box ID or title is needed when there is no terminal'

@@ -141,11 +141,11 @@ func (l *Launcher) poller(ln *launch, session string) *status.Poller {
 		Source:   ln.adapter,
 		Now:      l.Status.Now,
 		OnChange: func(string, time.Time) {
-			ln.b.LastActiveAt = time.Now().UTC()
+			at := time.Now().UTC()
 			if l.Status.Now != nil {
-				ln.b.LastActiveAt = l.Status.Now().UTC()
+				at = l.Status.Now().UTC()
 			}
-			if err := l.Store.Save(ln.b); err != nil {
+			if _, err := l.Store.Update(ln.b.ID, func(b *box.Box) { b.LastActiveAt = at }); err != nil {
 				l.warnf("saving box: %v", err)
 			}
 		},
@@ -154,19 +154,20 @@ func (l *Launcher) poller(ln *launch, session string) *status.Poller {
 
 // syncTitle copies the harness's title into box.json while the box runs.
 func (l *Launcher) syncTitle(ln *launch) {
-	if ln.b.TitleSource != box.TitleFromHarness {
-		return
-	}
 	s, ok, err := ln.adapter.Session(l.Store.StateDir(ln.b.ID))
 	if err != nil || !ok {
 		return
 	}
 	t, err := ln.adapter.Title(s)
-	if err != nil || t == "" || t == ln.b.Title {
+	if err != nil || t == "" {
 		return
 	}
-	ln.b.Title = t
-	if err := l.Store.Save(ln.b); err != nil {
+	_, err = l.Store.Update(ln.b.ID, func(b *box.Box) {
+		if b.TitleSource == box.TitleFromHarness {
+			b.Title = t
+		}
+	})
+	if err != nil {
 		l.warnf("saving box: %v", err)
 	}
 }
