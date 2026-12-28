@@ -628,7 +628,10 @@ prompt asset, and a contract test with fixtures (section 15.3).
   the recorded ID is missing, the newest transcript in the projects folder is
   used.
 - **Title**: the last `custom-title`, else the last `ai-title`, else the
-  first user prompt longer than a few words.
+  first typed user prompt longer than a few words. Injected user records
+  (`!` shell commands and their output, slash command tags, system reminders,
+  records with `isMeta`) are neither titles nor messages. A box that has only
+  `!` commands has no title yet.
 - **Messages**: `user` and `assistant` records. Tool calls become one line
   with the tool name and a short hint (command, path, URL). Thinking, tool
   output, attachments and injected context are left out.
@@ -925,12 +928,14 @@ the user's terminal doesn't flicker. When the harness exits with an error, the
 script saves the pane's last screen, and the launcher prints it after tmux
 closes.
 
-The status bar shows the title, the primary folder's name, the profile, the
+The status bar shows the title (at most 40 characters, or the short box ID
+when there is none), the primary folder's name, the profile, the
 harness state and `F1 Menu`. It refreshes every five seconds by running
 `ai-box internal status <id>`, which reads `box.json` and the status file and
 prints the line. The launcher's poll (section 3.4) copies the harness title
 into `box.json` when `title_source` is `harness`. The terminal window title is
-the box title, from `ai-box internal status --title <id>`.
+the box title, cut the same way, from `ai-box internal status --title <id>`.
+The F1 menu cuts the title at 40 characters too. `box.json` stores it whole.
 
 F1 opens `ai-box internal menu <id>` in a tmux popup:
 

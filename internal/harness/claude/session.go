@@ -232,7 +232,7 @@ func shorten(s string, n int) string {
 
 var injectedPrefixes = []string{
 	"<system-reminder", "<command-name", "<command-message", "<command-args",
-	"<local-command", "<ide_", "<user-prompt-submit-hook",
+	"<bash-input", "<bash-stdout", "<bash-stderr", "<local-command", "<ide_", "<user-prompt-submit-hook",
 }
 
 func injected(text string) bool {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func newStore(t *testing.T) *Store {
@@ -272,5 +273,16 @@ func TestUpdateKeepsConcurrentChanges(t *testing.T) {
 	}
 	if _, err := s.Update("nope", func(*Box) {}); err == nil {
 		t.Error("updating a missing box succeeded")
+	}
+}
+
+func TestDisplayTitle(t *testing.T) {
+	if got := DisplayTitle("  a\nb  "); got != "a b" {
+		t.Errorf("got %q", got)
+	}
+	long := strings.Repeat("é", 50)
+	got := DisplayTitle(long)
+	if n := utf8.RuneCountInString(got); n != MaxDisplayTitle || !strings.HasSuffix(got, "…") {
+		t.Errorf("got %q (%d)", got, n)
 	}
 }

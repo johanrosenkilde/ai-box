@@ -3,12 +3,9 @@ package tmux
 import (
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 )
-
-const maxTitle = 60
 
 // StatusLine is the text of the status bar: the title, the primary folder's
 // name, the profile and the harness state. `#` is doubled, so that tmux
@@ -22,16 +19,15 @@ func StatusLine(b *box.Box, state string) string {
 }
 
 // Title is the box title as shown in the status bar and the window title.
+// A box without a title shows its short ID.
 func Title(b *box.Box) string {
-	t := strings.Join(strings.Fields(b.Title), " ")
-	if t == "" {
-		return "(no title yet)"
+	if t := box.DisplayTitle(b.Title); t != "" {
+		return t
 	}
-	if utf8.RuneCountInString(t) > maxTitle {
-		r := []rune(t)
-		t = string(r[:maxTitle-1]) + "…"
+	if len(b.ID) > 8 {
+		return b.ID[:8]
 	}
-	return t
+	return b.ID
 }
 
 // EscapeText doubles `#` for text that tmux formats.

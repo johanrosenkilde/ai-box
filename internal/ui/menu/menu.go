@@ -349,7 +349,7 @@ func (m *Model) apply() {
 func (m *Model) View() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%sai-box menu%s  box %s\n", bold, reset, m.b.ID)
-	title := m.b.Title
+	title := box.DisplayTitle(m.b.Title)
 	if title == "" {
 		title = "(no title yet)"
 	}

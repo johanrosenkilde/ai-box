@@ -6,6 +6,7 @@ package box
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // CurrentSchema is the box.json schema version this build reads and writes.
@@ -95,4 +96,18 @@ type Running struct {
 	Container string    `json:"container"`
 	StartedAt time.Time `json:"started_at"`
 	Profile   string    `json:"profile"`
+}
+
+// MaxDisplayTitle is the longest title, in characters, that the status bar,
+// the F1 menu and the terminal title show.
+const MaxDisplayTitle = 40
+
+// DisplayTitle is a title on one line, cut to MaxDisplayTitle characters
+// with an ellipsis. The stored title isn't cut.
+func DisplayTitle(title string) string {
+	t := strings.Join(strings.Fields(title), " ")
+	if utf8.RuneCountInString(t) > MaxDisplayTitle {
+		t = string([]rune(t)[:MaxDisplayTitle-1]) + "…"
+	}
+	return t
 }

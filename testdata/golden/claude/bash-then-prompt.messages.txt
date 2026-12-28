@@ -1,0 +1,2 @@
+user	Now please explain the build failure
+assistant	The build fails because of a missing import.

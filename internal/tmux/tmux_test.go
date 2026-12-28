@@ -56,12 +56,12 @@ func TestStatusLine(t *testing.T) {
 	if got, want := StatusLine(b, "busy"), "Fix ##[bold] the bug | x | default | busy"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	b.Title = ""
-	if got := StatusLine(b, ""); got != "(no title yet) | x | default" {
+	b.Title, b.ID = "", "6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11"
+	if got := StatusLine(b, ""); got != "6f1c2b0e | x | default" {
 		t.Errorf("got %q", got)
 	}
 	b.Title = strings.Repeat("a", 100)
-	if n := len([]rune(Title(b))); n != maxTitle {
+	if n := len([]rune(Title(b))); n != box.MaxDisplayTitle {
 		t.Errorf("title length %d", n)
 	}
 }
