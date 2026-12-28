@@ -17,8 +17,9 @@ reshaped or should change this list on purpose.
 1. **ai-box owns its sessions.** Each box is identified by its UUID and
    nothing else. A folder is a property of a box, never a key: one folder can
    have many boxes over time, several running at once, and a blank box has no
-   folder from the user at all. The harness on the host doesn't need to see or find
-   box sessions.
+   folder from the user at all. The same goes for the box's repo, which groups
+   the boxes of one project across its checkouts. The harness on the host
+   doesn't need to see or find box sessions.
 2. **The core doesn't depend on any harness.** Everything harness-specific
    lives in an adapter behind one well-specified interface (section 6).
    Supporting a new harness means writing a new adapter, and nothing in the
@@ -30,7 +31,7 @@ reshaped or should change this list on purpose.
    adapter through a harness-agnostic function.
 4. **One data folder with a documented layout.** A person or another program
    can look in the data folder and find all boxes over time, when each was
-   last active, its primary folder and its harness. Each running box also has
+   last active, its primary folder, its repo and its harness. Each running box also has
    a harness-agnostic status file that says whether the harness is busy, so a
    program can list running boxes and their status without knowing any
    harness (section 3.4). Searching session content goes through
@@ -75,6 +76,9 @@ reshaped or should change this list on purpose.
 - The **primary folder** is the host folder the box was started in. It's a
   property of the box. ai-box never uses a folder path to identify a box or
   to locate its data.
+- The **repo** is a property of the box that groups boxes of one project
+  across checkouts. It comes from the primary folder's git remote
+  (section 3.5). Like the primary folder, it is an index and never a key.
 - The **title** is a property of the box. It comes from the harness (for
   example Claude Code's generated title) unless the user sets one. Boxes have
   no labels.
@@ -91,6 +95,7 @@ cmd/ai-box-import/     one-off importer from claude-box (section 14)
 internal/paths/        data, config, cache and run folders; AI_BOX_* overrides
 internal/box/          Box type, box.json schema, Store (create, load, save,
                        list, lock, running state)
+internal/repo/         repo detection and URL normalisation (section 3.5)
 internal/config/       config.toml parsing, profile resolution
 internal/secret/       SecretSource interface and built-in kinds
 internal/github/       TokenProvider interface, gh-based provider,
@@ -178,6 +183,7 @@ running when its `lock` is held, and `running.json` gives the details.
   "title_source": "harness",
   "blank": false,
   "primary": { "host": "/Users/johan/code/x", "box": "/work/x", "mode": "rw" },
+  "repo": { "id": "github.com/johanrosenkilde/x", "source": "remote" },
   "mounts": [
     { "host": "/Users/johan/code/lib", "box": "/work/lib", "mode": "ro" }
   ],
@@ -189,6 +195,8 @@ running when its `lock` is held, and `running.json` gives the details.
 
 - `primary` is always set. For a blank box, `primary.host` is the box's own
   `work/` folder.
+- `repo` is set for every box except a blank one, where it is absent
+  (section 3.5). `source` is `remote`, `root` or `folder`.
 - `mounts` holds the user's extra mounts (`-m` and F1 changes). Profile mounts
   are not stored here; they are resolved from the profile at every launch.
 - `title_source` is `harness` or `user`. A user title is never overwritten by
@@ -271,6 +279,38 @@ no primary folder, title, mounts or session. The launcher removes the whole
 the folder of a stealth box whose lock is free, which covers a crashed
 launcher. `ai-box ls` shows running stealth boxes and never lists stopped
 ones.
+
+### 3.5 Repo
+
+The repo of a box groups the boxes of one project, whichever checkout folder
+they were started in. It is stored in `box.json` as `{ "id": ..., "source": ...}`
+and found on the host from the primary folder:
+
+1. When the primary folder is inside a git work tree, the repo is the URL of
+   the `origin` remote, or of the first remote listed when there is no
+   `origin`. The URL is normalised to `host/path`: the scheme, the user and
+   password, the port, a trailing slash and a trailing `.git` are removed, and
+   the host is lower-cased. Nested groups are kept, so
+   `git@gitlab.com:group/sub/name.git` becomes `gitlab.com/group/sub/name`.
+   `https://github.com/owner/name`, `git@github.com:owner/name.git` and
+   `ssh://git@github.com/owner/name/` all give `github.com/owner/name`. There
+   is no code for a specific host. `source` is `remote`.
+2. A git repo without remotes gets the name of its top-level folder, so a
+   box started in a subfolder still counts as that repo. `source` is `root`.
+3. A folder outside git gets its own name. `source` is `folder`. Two
+   unrelated folders with the same name share a repo under this fallback,
+   which is acceptable because the repo is a grouping.
+
+A blank box has no repo, and extra `-m` mounts don't affect it.
+
+The short form shown by `ls` and the picker is the last two path components
+of a remote (`owner/name`) and the whole id otherwise. A filter matches the
+full id or the short form.
+
+The launcher detects the repo at launch, at resume, at each F1 restart and
+when the box exits, because the repo and its remote are often created during
+a session. `ai-box move` detects it again for the new primary folder. When the
+primary folder no longer exists, the stored repo is kept.
 
 ## 4. Configuration
 
@@ -771,10 +811,10 @@ version and when ai-box last checked for a new one. At launch:
 ai-box [new] [-p PROFILE] [-m PATH[:rw]]... [--blank] [--stealth]
              [--title TITLE] [--plain] [--update] [-- HARNESS ARGS...]
 ai-box resume [-p PROFILE] [--plain] [--last] [BOX]
-ai-box ls [-a] [--here] [--json]
+ai-box ls [-a] [--repo[=NAME]] [--folder PATH] [--json]
 ai-box show [--json] BOX
 ai-box shell BOX [-- CMD...]
-ai-box search [--here] [--harness H] [--since DUR] [--json] QUERY
+ai-box search [--repo[=NAME]] [--folder PATH] [--harness H] [--since DUR] [--json] QUERY
 ai-box transcribe [-o FILE] [BOX]
 ai-box move [--keep-old] BOX PATH
 ai-box profiles
@@ -787,15 +827,25 @@ ai-box rm BOX...
 - Bare `ai-box` means `ai-box new`.
 - `BOX` is an ID prefix of at least four characters or an exact title. When
   it's ambiguous or missing and a terminal is attached, the picker opens.
-- `resume` without `BOX` opens the picker with boxes whose primary folder is
-  the current folder; Tab switches to all boxes. `--last` resumes the most
-  recently active box of the current folder without asking. A resume uses the
-  box's recorded mounts, wherever it is run from.
+- `resume` without `BOX` opens the picker. It starts with the boxes of the
+  current folder's repo (section 3.5), across all checkout folders, when there
+  are any, and otherwise with all boxes. Tab switches between this repo and all
+  boxes. `--last` resumes the most recently active stopped box of the current
+  repo without asking, and fails when there is none. A resume uses the box's
+  recorded mounts, wherever it is run from.
+- `ls` and `search` use all boxes by default. `--repo` without a value limits
+  them to the repo of the current folder, and `--repo=NAME` to the repo `NAME`
+  (its full id or its short form). `--folder PATH` limits them to boxes whose
+  primary folder is `PATH`. The optional value of `--repo` has to be attached
+  with `=`.
 - `ls` lists boxes (and running stealth boxes), newest activity first: short ID, age or the harness
-  status (`busy`, `idle`), harness, profile, primary folder and title. By
-  default it shows the last 50 boxes; `-a` shows all. `--json` prints one JSON
-  object per line, with the box properties plus `running` and `state` as
-  defined in section 3.4.
+  status (`busy`, `idle`), harness, profile, repo (short form), primary folder
+  and title. By default it shows the last 50 boxes; `-a` shows all. `--json`
+  prints one JSON object per line, with the box properties (including `repo`)
+  plus `running` and `state` as defined in section 3.4.
+- `show` prints all properties of one box, with its repo, mounts and status.
+  `--json` prints the same as `ls --json` does for that box.
+- `rm` and `show` take the same `BOX` references as `resume`.
 - `shell` runs `bash -l` or `CMD` in the running container of the box.
 - `search` matches case-insensitively against the messages of every box,
   through the adapters. With a terminal, it opens the picker with matching
@@ -810,7 +860,8 @@ ai-box rm BOX...
   harness finds its session on the next resume. With `--keep-old`, the old
   folder stays as an extra `:rw` mount; without it, the old folder is no
   longer mounted. With a terminal and no `--keep-old`, ai-box asks which to
-  do. A box that is running can't be moved. `move` refuses a blank box.
+  do. A box that is running can't be moved. `move` refuses a blank box. It
+  detects the repo again for the new folder.
 - `profiles` prints one line per profile: its name, a marker for the default
   profile, its parent, and the env variable names, mount targets and other
   keys it sets, never values. An invalid profile is shown with its error.
@@ -828,12 +879,14 @@ harness's exit code.
 2. For a resume: load the box, take the lock, check the mounts (section 12).
    For a new box: create the box with the lock held. Stealth boxes skip the
    store.
+   Detect the box's repo (section 3.5) in both cases.
 3. Resolve secrets and the GitHub token. Write the run folder.
 4. Make sure the images exist (section 8).
 5. Build the `LaunchSpec`: image, mounts, env, command, labels, run args. The
    spec is a plain value, so tests can compare it with a golden file.
 6. Run the container in tmux (section 11) or directly with `--plain`.
-7. On exit: inspect the container, remove it, update `box.json`, print the
+7. On exit: inspect the container, remove it, detect the repo again, update
+   `box.json`, print the
    exit report, remove the run folder, release the lock.
 
 The container is started without `--rm`, so ai-box can inspect it after exit.
@@ -873,7 +926,8 @@ F1 opens `ai-box internal menu <id>` in a tmux popup:
 The menu shows the box ID and staged changes in red. Enter checks the changes
 again, writes them to `box.json` and a `restart` request file in the run
 folder, then stops the container. The launcher sees the request, builds a new
-spec, and starts a new container that resumes the same conversation. Packages
+spec, detects the repo again, and starts a new container that resumes the same
+conversation. Packages
 installed in the container and files in `/tmp` are lost, and the menu says so.
 
 ## 12. Missing mounts on resume
@@ -923,7 +977,9 @@ ai-box-import --history FILE --projects DIR [--map NAME=HOSTPATH]... [--dry-run]
 
 - Each history entry with a session ID becomes a box. Its primary folder is
   the entry's `cwd`, its `-m` arguments become mounts, `-p` becomes its
-  profile, and its timestamp sets `created_at` and `last_active_at`.
+  profile, and its timestamp sets `created_at` and `last_active_at`. Its repo
+  is derived from the primary folder (section 3.5) when that folder still
+  exists on the host.
 - The transcript is found by session ID in `DIR/*/<id>.jsonl`. The transcript
   and its sidecar folder are copied into the box's state folder under the
   encoded box path the Claude adapter uses.

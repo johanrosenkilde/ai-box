@@ -319,15 +319,36 @@ input, covering each option and the primary folder; the non-terminal error.
 
 Done: tests pass, and a manual check of the prompt in a terminal works.
 
+### M10b. Repo
+
+Build: `internal/repo` with URL normalisation and `Detect` (design
+section 3.5); the `repo` property in `box.json`; detection at launch, at
+resume and when the box exits; an exported `Launcher.RefreshRepo` that M12
+calls at each F1 restart.
+
+Tests: table tests of URL normalisation (ssh, scp-like, `ssh://` with a port,
+https with credentials, with and without `.git` and a trailing slash, nested
+groups, upper-case host); detection against temp git repos made in the test
+(no remote, `origin`, another remote only, `origin` among several, a
+subfolder, a folder outside git); the stored repo is kept when the folder is
+missing; a launcher test where a remote is added while the box runs and the
+box has the new repo after exit; a blank box has no repo.
+
+Done: tests pass.
+
 ### M11. Picker, ls, show, search, transcribe
 
-Build: `internal/ui/picker`, `ls`, `show`, `search` (interactive and
-`--json`), `transcribe`, `rm`, `resume` without arguments and with `--last`.
+Build: `internal/ui/picker`, `ls` (extending the M7b command with the repo
+column, `--repo[=NAME]` and `--folder PATH`), `show`, `search` (interactive
+and `--json`, same filters), `transcribe`, `rm`, `resume` without arguments
+and with `--last`. There is no `--here` flag. The picker starts with the boxes
+of the current repo when there are any, and with all boxes otherwise.
 
 Tests: golden `ls` and `show` output (text and `--json`) for a store with a
 few boxes made from fixtures; search matches and snippets; headless search
 output without a terminal; transcript Markdown golden per fixture; picker
-model tests (filtering, Tab between this folder and all) using bubbletea's
+model tests (filtering, Tab between this repo and all, the start view)
+using bubbletea's
 model update functions, without a real terminal.
 
 Done: tests pass.
@@ -415,7 +436,8 @@ folder to the new encoded path, and the contract test then finds the session
 there; `Relocate` refuses when the target already holds the same session ID;
 `move` to a folder with the same name changes only the host path; `move` to a
 folder with another name changes the box path and calls `Relocate`;
-`--keep-old` adds the old folder as an `rw` mount; `move` refuses a running
+`--keep-old` adds the old folder as an `rw` mount; `move` detects the repo
+again for the new folder; `move` refuses a running
 box and a blank box. Script test: after `move`, `ai-box resume` runs docker
 with the new mount and the resume argv for the same session.
 
@@ -428,14 +450,16 @@ Build: `cmd/ai-box-import` and `internal/importer` (design section 14).
 Tests: on `testdata/claude-box/`: history entries become boxes with the
 right folder, mounts and profile; orphans are skipped without `--map` and
 imported with it; a second run imports nothing; `--dry-run` writes nothing.
-After import, `ai-box ls` shows the boxes and the Claude adapter finds their
-sessions and titles.
+A box whose folder exists gets its repo from `repo.Detect`. After import,
+`ai-box ls` shows the boxes and the Claude adapter finds their sessions and
+titles.
 
 Done: tests pass. Then tell the user the tool is ready to run on the real
 `claude-box-sessions/` folder; don't run it on real data yourself.
 
 ## 5. Order and parallel work
 
-M0 to M7 and then M7b must be done in order. After M7b, M8 to M11 are independent of each
-other. M12 needs M10 and M11. M13 needs M5 to M7. M14 needs M7 and M9. M15
-needs M6. M16 needs M5 and M7. M17 needs M5 and M11.
+M0 to M7 and then M7b must be done in order. After M7b, M8 to M10b are
+independent of each other. M11 needs M10b. M12 needs M10 and M11. M13 needs M5
+to M7. M14 needs M7 and M9. M15 needs M6. M16 needs M5, M7 and M10b. M17 needs
+M5, M10b and M11.
