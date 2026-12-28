@@ -169,3 +169,38 @@ func resolveBox(cmd *cobra.Command, store *box.Store, ref string) (*box.Box, err
 	}
 	return pick(cmd, rows, cur.ID, "")
 }
+
+// resolveRepoBox is resume without a box: the picker over the boxes of the
+// current repo. It fails without opening the picker when the repo has none.
+func resolveRepoBox(cmd *cobra.Command, store *box.Store) (*box.Box, error) {
+	rows, err := loadRows(cmd, store)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := currentRepo(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, r := range rows {
+		if !r.Stealth && r.Repo != nil && r.Repo.ID == cur.ID {
+			found = true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("No boxes to resume for %s.", cur.Short())
+	}
+	if !interactive(cmd) {
+		return nil, &UsageError{Msg: "a box ID or title is needed when there is no terminal"}
+	}
+	return pick(cmd, rows, cur.ID, "")
+}
+
+// pickAny opens the picker on all boxes.
+func pickAny(cmd *cobra.Command, store *box.Store) (*box.Box, error) {
+	rows, err := loadRows(cmd, store)
+	if err != nil {
+		return nil, err
+	}
+	return pick(cmd, rows, "", "")
+}

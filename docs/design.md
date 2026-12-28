@@ -819,7 +819,7 @@ version and when ai-box last checked for a new one. At launch:
 ```
 ai-box [new] [-p PROFILE] [-m PATH[:rw]]... [--blank] [--stealth]
              [--title TITLE] [--plain] [--update] [-- HARNESS ARGS...]
-ai-box resume [-p PROFILE] [--plain] [--last] [BOX]
+ai-box resume [-p PROFILE] [--plain] [--last | --all] [BOX]
 ai-box ls [-a] [--repo NAME] [--folder PATH] [--json]
 ai-box show [--json] BOX
 ai-box shell BOX [-- CMD...]
@@ -840,12 +840,17 @@ registered.
 - Bare `ai-box` means `ai-box new`.
 - `BOX` is an ID prefix of at least four characters or an exact title. When
   it's ambiguous or missing and a terminal is attached, the picker opens.
-- `resume` without `BOX` opens the picker. It starts with the boxes of the
-  current folder's repo (section 3.5), across all checkout folders, when there
-  are any, and otherwise with all boxes. Tab switches between this repo and all
-  boxes. `--last` resumes the most recently active stopped box of the current
-  repo without asking, and fails when there is none. A resume uses the box's
-  recorded mounts, wherever it is run from.
+- `resume` without `BOX` opens the picker on the boxes of the current
+  folder's repo (section 3.5), across all checkout folders. Tab switches
+  between this repo and all boxes. When the repo has no boxes, `resume` prints
+  `No boxes to resume for <repo>.` to stderr and exits with an error, using
+  the folder's name when the folder has no repo. `--all` opens the picker on
+  all boxes directly. `--last` resumes the most recently active stopped box of
+  the current repo without asking, and fails when there is none. A resume uses
+  the box's recorded mounts, wherever it is run from. Resuming a box from
+  another repo than the current one isn't the normal pathway: `resume` is
+  built around the current repo, and Tab, `--all` and `resume BOX` exist for
+  the rare exception.
 - `--repo NAME` limits `ls`, `search` and the picker to the repo `NAME` (its
   full id or its short form), and `--folder PATH` to boxes whose primary
   folder is `PATH`. Both always take a value. `.` stands for the current

@@ -73,9 +73,12 @@ stdout '^first box \| one \| default \| stopped$'
 ai-box internal status --title aaaa
 stdout '^first box$'
 
-# resume without a box needs a terminal.
+# resume without a box reports that this folder's repo has none, and --all
+# needs a terminal.
 ! ai-box resume
-stderr 'a box ID or title is needed when there is no terminal'
+stderr 'No boxes to resume for '
+! ai-box resume --all
+stderr '--all needs a terminal'
 -- config/config.toml --
 [profiles.default]
 harness = "fake"

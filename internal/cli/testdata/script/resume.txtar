@@ -15,6 +15,14 @@ stderr 'no box matches'
 cd ..
 ai-box resume hello
 grep -count=3 '"--workdir","/work/proj"' $WORK/docker.log
+
+# With no box for the current repo, resume says so and doesn't open a picker.
+mkdir ../empty
+cd ../empty
+! ai-box resume
+stderr 'No boxes to resume for empty\.'
+! ai-box resume --all --last
+stderr 'error'
 -- config/config.toml --
 [profiles.default]
 harness = "fake"

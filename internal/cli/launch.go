@@ -90,7 +90,7 @@ func runNew(cmd *cobra.Command, args []string, o *newOptions) error {
 
 func newResumeCmd() *cobra.Command {
 	var profile string
-	var plain, last bool
+	var plain, last, all bool
 	cmd := &cobra.Command{
 		Use:   "resume [flags] [BOX]",
 		Short: "Resume a box",
@@ -114,7 +114,22 @@ func newResumeCmd() *cobra.Command {
 				}
 				ref = b.ID
 			} else {
-				b, err := resolveBox(cmd, store, ref)
+				if all && ref != "" {
+					return &UsageError{Msg: "--all takes no box"}
+				}
+				if all && !interactive(cmd) {
+					return &UsageError{Msg: "--all needs a terminal"}
+				}
+				var b *box.Box
+				var err error
+				switch {
+				case all:
+					b, err = pickAny(cmd, store)
+				case ref == "":
+					b, err = resolveRepoBox(cmd, store)
+				default:
+					b, err = resolveBox(cmd, store, ref)
+				}
 				if err != nil {
 					return err
 				}
@@ -125,6 +140,7 @@ func newResumeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&profile, "profile", "p", "", "profile to use")
 	cmd.Flags().BoolVar(&plain, "plain", false, "run without tmux")
+	cmd.Flags().BoolVar(&all, "all", false, "open the picker on all boxes, not only this repo's")
 	cmd.Flags().BoolVar(&last, "last", false, "resume the most recent stopped box of this repo")
 	return cmd
 }
