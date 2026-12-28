@@ -66,7 +66,10 @@ type Mount struct {
 type ImportedFrom struct {
 	Source string `json:"source"`
 	OldID  string `json:"old_id,omitempty"`
-	File   string `json:"file,omitempty"`
+	// Session is the source's session ID; the importer skips a session that a
+	// box already records.
+	Session string `json:"session,omitempty"`
+	File    string `json:"file,omitempty"`
 }
 
 // Box is a UUID plus its properties, as stored in box.json.

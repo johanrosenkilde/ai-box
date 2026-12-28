@@ -1014,28 +1014,42 @@ delete it. When a blank box starts, it prints the folder's path.
 
 `cmd/ai-box-import` is a separate program for a one-time migration. It uses
 `internal/box` and the Claude adapter to create boxes, and the core of ai-box
-has no knowledge of claude-box.
+has no knowledge of claude-box. The code is in `internal/importer`.
 
 ```
-ai-box-import --history FILE --projects DIR [--map NAME=HOSTPATH]... [--dry-run]
+ai-box-import [--history FILE] [--projects DIR] [--map NAME=HOSTPATH]... [--dry-run]
 ```
 
-- Each history entry with a session ID becomes a box. Its primary folder is
-  the entry's `cwd`, its `-m` arguments become mounts, `-p` becomes its
-  profile, and its timestamp sets `created_at` and `last_active_at`. Its repo
-  is derived from the primary folder (section 3.5) when that folder still
-  exists on the host.
-- The transcript is found by session ID in `DIR/*/<id>.jsonl`. The transcript
-  and its sidecar folder are copied into the box's state folder under the
-  encoded box path the Claude adapter uses.
-- A transcript with no history entry needs `--map <folder name>=<host path>`,
-  where the folder name is the one in `-work-<name>`. Without a mapping, the
-  transcript is listed and skipped. The tool never creates a box without a
-  host path.
-- `imported_from` records the source (`claude-box`, the old box ID and the
-  source file).
-- The tool is idempotent: a session that was imported before is skipped.
-  `--dry-run` prints what would happen.
+`--history` defaults to `~/.local/share/claude-box/history.json` and
+`--projects` to `~/.claude/projects`. Boxes are written to ai-box's normal
+data folder, so the `AI_BOX_*` overrides apply. The sources are only read.
+
+- History entries that share a session ID become one box. The newest entry
+  gives the primary folder (`cwd`), the `-m PATH[:rw]` mounts (relative paths
+  resolve against `cwd`) and the `-p` or `--profile` profile. The oldest entry
+  sets `created_at` and the newest entry, or the last transcript record when
+  it is later, sets `last_active_at`. Flags that ai-box doesn't have (`-w`,
+  `-n`, `--label`, `--plain`, `--stealth` and so on) are dropped with a note.
+  Entries of other programs (`pi-box`) and entries without a session are
+  skipped with a note.
+- The transcript is found by session ID in `DIR/*/<id>.jsonl`. The transcript,
+  its sidecar folder and the `memory/` folder next to it are copied into the
+  box's state folder under the encoded box path the Claude adapter uses
+  (`/work/<name>`, named as in a normal launch). The title comes from the
+  adapter. The repo is detected from the primary folder (section 3.5); when
+  the folder is gone the repo is its name, and the box still imports, so that
+  resume asks for a replacement folder.
+- A transcript with no history entry in a `-work-<name>` folder needs
+  `--map <name>=<absolute host path>`. Without a mapping it is listed as
+  refused. The tool never creates a box without a host path. Folders named
+  after host paths (such as `-Users-...`) hold host Claude sessions and are
+  skipped.
+- `imported_from` in box.json records `source` (`claude-box`), `session`,
+  `old_id` (the newest history entry's ID) and `file` (the source
+  transcript). A session that a box already records is skipped, so a second
+  run imports nothing.
+- `--dry-run` prints one line per session (action, session, host path, title,
+  notes) and a summary, and writes nothing. A real run prints the same.
 
 claude-box had no blank boxes, so there is nothing of that kind to import.
 

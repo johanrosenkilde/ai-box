@@ -459,7 +459,8 @@ Done: tests pass.
 
 Build: `cmd/ai-box-import` and `internal/importer` (design section 14).
 
-Tests: on `testdata/claude-box/`: history entries become boxes with the
+Tests use synthetic fixtures built in the test code, never the real sample
+copy. They check that history entries become boxes with the
 right folder, mounts and profile; orphans are skipped without `--map` and
 imported with it; a second run imports nothing; `--dry-run` writes nothing.
 A box whose folder exists gets its repo from `repo.Detect`. After import,
