@@ -1,4 +1,4 @@
-# This is user prompt number 1 in the fixture
+# Please summarise the example module
 
 - Box: 11111111-1111-4111-8111-111111111111
 - Repo: github.com/o/x
@@ -6,22 +6,14 @@
 - Harness: claude
 - Created: 2026-12-27 10:00
 
-## User (2026-09-05 19:21)
+## User (2026-01-15 09:02)
 
-This is user prompt number 1 in the fixture
+ok
 
-## Assistant (2026-09-05 19:21)
+## User (2026-01-15 09:02)
 
-This is assistant reply number 1 in the fixture
+Please summarise the example module
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
+## Assistant (2026-01-15 09:02)
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
-
-*Tool (2026-09-05 19:21):* `Bash: echo example`
-
-*Tool (2026-09-05 19:21):* `Bash: echo example`
-
-## Assistant (2026-09-05 19:22)
-
-This is assistant reply number 2 in the fixture
+Example summary.

@@ -30,7 +30,7 @@ func lsStore(t *testing.T) (*box.Store, string) {
 			ID: id, Harness: "claude", Profile: "default", Title: title,
 			CreatedAt: lsNow.Add(-ago), LastActiveAt: lsNow.Add(-ago),
 			Primary:   box.Mount{Host: "/Users/test/code/x", Box: "/work/x", Mode: "rw"},
-			SessionID: "657f6892-69c9-4753-9e27-9260f079dab1", Repo: repos[id],
+			SessionID: "2177d471-b1d7-457f-8cd9-bcb7654d1642", Repo: repos[id],
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -41,7 +41,7 @@ func lsStore(t *testing.T) (*box.Store, string) {
 	mk("33333333-3333-4333-8333-333333333333", "stopped one", 3*24*time.Hour)
 	st := func(id, state string, checked time.Duration) {
 		err := status.Write(store.StatusDir(id), status.Status{
-			State: state, Since: lsNow.Add(-time.Minute), Checked: lsNow.Add(-checked), Session: "657f6892-69c9-4753-9e27-9260f079dab1",
+			State: state, Since: lsNow.Add(-time.Minute), Checked: lsNow.Add(-checked), Session: "2177d471-b1d7-457f-8cd9-bcb7654d1642",
 		})
 		if err != nil {
 			t.Fatal(err)

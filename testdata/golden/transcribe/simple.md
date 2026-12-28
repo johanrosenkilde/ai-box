@@ -1,4 +1,4 @@
-# Fixture AI title
+# Simple example title
 
 - Box: 11111111-1111-4111-8111-111111111111
 - Repo: github.com/o/x
@@ -6,22 +6,20 @@
 - Harness: claude
 - Created: 2026-12-27 10:00
 
-## User (2026-09-05 19:21)
+## User (2026-01-15 09:00)
 
-This is user prompt number 1 in the fixture
+First example prompt for the simple fixture
 
-## Assistant (2026-09-05 19:21)
+*Tool (2026-01-15 09:00):* `Bash: echo example`
 
-This is assistant reply number 1 in the fixture
+## Assistant (2026-01-15 09:00)
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
+First example reply.
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
+## User (2026-01-15 09:00)
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
+Second example prompt here
 
-*Tool (2026-09-05 19:21):* `Bash: echo example`
+## Assistant (2026-01-15 09:00)
 
-## Assistant (2026-09-05 19:22)
-
-This is assistant reply number 2 in the fixture
+Second example reply.

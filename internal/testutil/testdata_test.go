@@ -1,4 +1,4 @@
-package main_test
+package testutil_test
 
 import (
 	"io/fs"
@@ -13,9 +13,9 @@ import (
 
 var secretRE = regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]*`)
 
-// TestFixturesHaveNoSecrets walks testdata/ and rejects API keys and the
+// TestTestdataHasNoSecrets walks testdata/ and rejects API keys and the
 // real home folder.
-func TestFixturesHaveNoSecrets(t *testing.T) {
+func TestTestdataHasNoSecrets(t *testing.T) {
 	root := filepath.Join(testutil.RepoRoot(t), "testdata")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

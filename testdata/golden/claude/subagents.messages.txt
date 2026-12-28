@@ -1,24 +1,3 @@
-user	This is user prompt number 1 in the fixture
-assistant	This is assistant reply number 1 in the fixture
-user	This is user prompt number 2 in the fixture
-assistant	This is assistant reply number 2 in the fixture
-user	This is user prompt number 3 in the fixture
-assistant	This is assistant reply number 3 in the fixture
-user	This is user prompt number 4 in the fixture
-assistant	This is assistant reply number 4 in the fixture
-user	This is user prompt number 5 in the fixture
-assistant	This is assistant reply number 5 in the fixture
-user	This is user prompt number 6 in the fixture
-assistant	This is assistant reply number 6 in the fixture
-user	This is user prompt number 7 in the fixture
-assistant	This is assistant reply number 7 in the fixture
-user	This is user prompt number 8 in the fixture
-assistant	This is assistant reply number 8 in the fixture
-user	This is user prompt number 9 in the fixture
-assistant	This is assistant reply number 9 in the fixture
-user	This is user prompt number 10 in the fixture
-tool	Bash: echo example
-assistant	This is assistant reply number 10 in the fixture
-user	This is user prompt number 11 in the fixture
-tool	Agent: value
-assistant	This is assistant reply number 11 in the fixture
+user	Example prompt that starts a subagent
+tool	Agent: example subagent task
+assistant	Example reply after the subagent.

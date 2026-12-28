@@ -5,6 +5,6 @@ Harness:     claude
 Profile:     default
 Repo:        o/x (github.com/o/x)
 Folder:      /Users/test/code/x -> /work/x (rw)
-Session:     657f6892-69c9-4753-9e27-9260f079dab1
+Session:     2177d471-b1d7-457f-8cd9-bcb7654d1642
 Created:     2026-12-27 11:59:00Z
 Last active: 2026-12-27 11:59:00Z

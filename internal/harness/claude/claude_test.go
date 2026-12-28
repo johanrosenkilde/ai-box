@@ -50,17 +50,39 @@ func TestSubagentFixtureHasSidecar(t *testing.T) {
 
 func TestContinuedFollowsToNewerTranscript(t *testing.T) {
 	a := &Adapter{}
-	state := filepath.Join(fixturesDir(t), "continued", "state")
-	s, _, _ := a.Session(state)
-	if s.ID != "4d4e383e-820a-4f17-849b-d01acb3c5aeb" {
-		t.Fatalf("followed to %s", s.ID)
+	fx := continuedFixture(t)
+	s, _, _ := a.Session(fx.StateDir)
+	if s.ID != fx.SessionID {
+		t.Fatalf("followed to %s, want %s", s.ID, fx.SessionID)
 	}
 	// The older transcript is the one that holds the continued-in record.
-	old := filepath.Join(state, ".claude", "projects", "-work-proj", "5f803cba-7161-4f09-8df8-0051c5dfa0cd.jsonl")
-	data, _ := os.ReadFile(old)
-	if !strings.Contains(string(data), `"continued-in"`) {
-		t.Fatalf("fixture lost its continued-in record")
+	paths, _ := filepath.Glob(filepath.Join(fx.StateDir, ".claude", "projects", "*", "*.jsonl"))
+	if len(paths) != 2 {
+		t.Fatalf("transcripts = %v", paths)
 	}
+	n := 0
+	for _, p := range paths {
+		data, _ := os.ReadFile(p)
+		if strings.Contains(string(data), `"continued-in"`) {
+			n++
+			if !strings.Contains(string(data), fx.SessionID) {
+				t.Errorf("continued-in record in %s doesn't point to %s", p, fx.SessionID)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d transcripts have a continued-in record, want 1", n)
+	}
+}
+
+func continuedFixture(t *testing.T) contract.Fixture {
+	for _, f := range contract.LoadFixtures(t, fixturesDir(t)) {
+		if f.Name == "continued" {
+			return f
+		}
+	}
+	t.Fatal("no continued fixture")
+	return contract.Fixture{}
 }
 
 func TestFallbackToNewestTranscript(t *testing.T) {

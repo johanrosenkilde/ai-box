@@ -189,7 +189,7 @@ running when its `lock` is held, and `running.json` gives the details.
     { "host": "/Users/johan/code/lib", "box": "/work/lib", "mode": "ro" }
   ],
   "harness_args": [],
-  "session_id": "657f6892-69c9-4753-9e27-9260f079dab1",
+  "session_id": "2177d471-b1d7-457f-8cd9-bcb7654d1642",
   "imported_from": null
 }
 ```
@@ -233,7 +233,7 @@ doing, in a form that doesn't depend on the harness:
   "state": "busy",
   "since": "2026-12-27T11:42:13Z",
   "checked": "2026-12-27T11:42:58Z",
-  "session": "657f6892-69c9-4753-9e27-9260f079dab1"
+  "session": "2177d471-b1d7-457f-8cd9-bcb7654d1642"
 }
 ```
 

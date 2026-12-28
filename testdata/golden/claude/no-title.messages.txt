@@ -1,7 +1,3 @@
-user	This is user prompt number 1 in the fixture
-assistant	This is assistant reply number 1 in the fixture
-tool	Bash: echo example
-tool	Bash: echo example
-tool	Bash: echo example
-tool	Bash: echo example
-assistant	This is assistant reply number 2 in the fixture
+user	ok
+user	Please summarise the example module
+assistant	Example summary.

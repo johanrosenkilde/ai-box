@@ -50,36 +50,35 @@ choice and keep going.
 
 ### 3.2 Fixtures
 
-Fixtures are produced by a small Go program, `internal/tools/mkfixture`, run
-by hand and not by tests. It reads a transcript from `claude-box-sessions/`
-and writes a scrubbed copy to `testdata/claude/<name>/`:
+Fixtures are synthetic. They are never derived from real sessions, because
+real transcripts contain personal data. Each fixture is a folder
+`testdata/claude/<name>/` with a `fixture.json` (the expected `session_id` and
+`title`) and a `state/.claude/projects/-work-proj/` folder holding minimal
+hand-written JSONL transcripts:
 
-- Keep the record types and the JSON structure.
-- Replace all message text and all tool inputs with neutral text, keeping
-  titles and the fields the adapter reads.
-- Cut every remaining string longer than 200 characters to 200 characters.
-- Replace `/Users/johan` with `/Users/test` everywhere.
-- Drop `api-request`, `api-request-blob` and `api-request-shape` records,
-  because they contain the full prompt.
-- Replace any string that matches `sk-ant-[A-Za-z0-9_-]+` with
-  `sk-ant-REDACTED`.
-- Keep at most 40 records, chosen so that the fixture still contains the
-  features under test.
+- Session and message IDs are fresh random UUIDs; agent and tool-result names
+  are invented.
+- All text is neutral placeholder text, all timestamps are from a fixed
+  invented date, and the working folder is `/work/proj`.
+- Only the record types, field names and shapes that the adapter reads are
+  present.
 
-Make at least these fixtures:
+The fixtures are:
 
-- `simple`: one short session with an `ai-title`.
-- `custom-title`: a session with a `custom-title` record after an `ai-title`.
-- `subagents`: a session with a sidecar folder holding `subagents/` and
-  `tool-results/`.
+- `simple`: a short session with an `ai-title`.
+- `custom-title`: a `custom-title` record after an `ai-title`.
+- `no-title`: no title records, so the title comes from the first prompt
+  that has enough words. Injected and `isMeta` records come first.
+- `subagents`: a sidecar folder with `subagents/` (a sidechain transcript and
+  its `meta.json`) and `tool-results/`.
 - `continued`: two sessions linked by a `continued-in` record.
+- `bash-only`: only bash-mode and local-command records, so there is no title
+  and no message.
+- `bash-then-prompt`: bash-mode records followed by a real prompt.
 
-Also write `testdata/claude-box/history.json` with a few scrubbed entries
-that refer to these fixtures, for the importer.
-
-A test, `TestFixturesHaveNoSecrets` in `internal/tools/mkfixture`, walks
-`testdata/` and fails on any match of `sk-ant-` that isn't `sk-ant-REDACTED`,
-and on any `/Users/johan`.
+`TestTestdataHasNoSecrets` in `internal/testutil` walks `testdata/` and fails
+on any `sk-ant-` string other than `sk-ant-REDACTED`, and on any
+`/Users/johan`.
 
 ### 3.3 Test layers
 

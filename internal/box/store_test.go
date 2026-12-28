@@ -29,7 +29,7 @@ func sample() Box {
 		Primary:     Mount{Host: "/Users/test/x", Box: "/work/x", Mode: ModeRW},
 		Mounts:      []Mount{{Host: "/Users/test/lib", Box: "/work/lib", Mode: ModeRO}},
 		HarnessArgs: []string{"--foo"},
-		SessionID:   "657f6892-69c9-4753-9e27-9260f079dab1",
+		SessionID:   "2177d471-b1d7-457f-8cd9-bcb7654d1642",
 	}
 }
 
