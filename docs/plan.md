@@ -106,6 +106,15 @@ and on any `/Users/johan`.
    harness is a small shell script in a test image that writes a transcript
    in a simple JSON lines format and exits with a chosen code. Real Claude
    Code or pi runs need an API key and are only done by hand.
+6. **End-to-end tests of the binary**: `test/integration/binary_test.go`
+   builds `cmd/ai-box` and runs it against real Docker with `AI_BOX_*`
+   overrides and temporary folders. One build is the plain binary, which must
+   register exactly the `claude` adapter (`ai-box internal harnesses`). The
+   other is built with the tag `aiboxfake`, which makes `cmd/ai-box` also
+   import the fake adapter, and runs `ai-box new --plain` and
+   `ai-box resume --plain` with the fake harness. Users never get the fake
+   adapter, because only that tag registers it. A plain unit test in
+   `cmd/ai-box` also checks the registration without Docker.
 
 ## 4. Milestones
 
