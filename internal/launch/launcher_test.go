@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -463,5 +464,77 @@ func TestStealthGetsNoProviderToken(t *testing.T) {
 	ms, env, err := r.l.githubFiles(context.Background(), ln, harness.LaunchContext{RunDir: t.TempDir()}, nil)
 	if err != nil || len(ms) != 0 || len(env) != 0 || prov.calls != 0 {
 		t.Fatalf("mounts=%v env=%v calls=%d err=%v", ms, env, prov.calls, err)
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestRepoIsDetectedAtLaunchAndAtExit(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	r := newRig(t, "")
+	r.l.Git = nil // the real git
+	gitIn(t, r.proj, "init", "-q")
+	var during *box.Repo
+	r.fake.RunFunc = func(ctx context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		during = r.onlyBox(t).Repo
+		gitIn(t, r.proj, "remote", "add", "origin", "git@github.com:o/n.git")
+		return 0, nil
+	}
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if during == nil || *during != (box.Repo{ID: "proj", Source: box.RepoRoot}) {
+		t.Errorf("repo at launch = %v", during)
+	}
+	b := r.onlyBox(t)
+	if b.Repo == nil || *b.Repo != (box.Repo{ID: "github.com/o/n", Source: box.RepoRemote}) {
+		t.Fatalf("repo after exit = %v", b.Repo)
+	}
+
+	// A resume detects the repo again.
+	gitIn(t, r.proj, "remote", "set-url", "origin", "https://example.org/x/y.git")
+	r.fake.RunFunc = func(ctx context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		during = r.onlyBox(t).Repo
+		return 0, nil
+	}
+	if _, err := r.l.Resume(context.Background(), ResumeRequest{Box: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if during == nil || during.ID != "example.org/x/y" {
+		t.Errorf("repo at resume = %v", during)
+	}
+}
+
+func TestRepoFallsBackToTheFolderName(t *testing.T) {
+	r := newRig(t, "") // git always fails
+	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if b := r.onlyBox(t); b.Repo == nil || *b.Repo != (box.Repo{ID: "proj", Source: box.RepoFolder}) {
+		t.Errorf("repo = %v", b.Repo)
+	}
+}
+
+func TestBlankBoxHasNoRepoAndMissingFolderKeepsIt(t *testing.T) {
+	r := newRig(t, "")
+	if _, err := r.l.New(context.Background(), NewRequest{Blank: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b := r.onlyBox(t); b.Repo != nil {
+		t.Errorf("blank box repo = %v", b.Repo)
+	}
+	b := &box.Box{Primary: box.Mount{Host: filepath.Join(r.proj, "gone")}, Repo: &box.Repo{ID: "keep", Source: box.RepoRoot}}
+	r.l.RefreshRepo(context.Background(), b)
+	if b.Repo.ID != "keep" {
+		t.Errorf("repo = %v", b.Repo)
 	}
 }

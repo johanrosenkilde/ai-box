@@ -4,6 +4,7 @@
 package box
 
 import (
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,37 @@ const (
 	ModeRO = "ro"
 	ModeRW = "rw"
 )
+
+// Repo sources.
+const (
+	RepoRemote = "remote" // the normalised URL of a git remote
+	RepoRoot   = "root"   // the name of a git repo's top-level folder
+	RepoFolder = "folder" // the name of the primary folder, outside git
+)
+
+// Repo groups the boxes of one project across its checkouts.
+type Repo struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+}
+
+// Short is the form of the repo shown to people: owner/name for a remote
+// and the whole ID otherwise.
+func (r Repo) Short() string {
+	if r.Source != RepoRemote {
+		return r.ID
+	}
+	parts := strings.Split(r.ID, "/")
+	if len(parts) <= 2 {
+		return r.ID
+	}
+	return strings.Join(parts[len(parts)-2:], "/")
+}
+
+// Matches reports whether name is the full ID or the short form.
+func (r Repo) Matches(name string) bool {
+	return name != "" && (r.ID == name || r.Short() == name)
+}
 
 // Mount is a host folder or file mounted into the box.
 type Mount struct {
@@ -48,6 +80,7 @@ type Box struct {
 	TitleSource  string        `json:"title_source"`
 	Blank        bool          `json:"blank"`
 	Primary      Mount         `json:"primary"`
+	Repo         *Repo         `json:"repo,omitempty"`
 	Mounts       []Mount       `json:"mounts"`
 	HarnessArgs  []string      `json:"harness_args"`
 	SessionID    string        `json:"session_id"`

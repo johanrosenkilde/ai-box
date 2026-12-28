@@ -408,6 +408,7 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 		}
 	}
 	lc.Host.APIKey = l.apiKey(ln.prof, ln.secrets)
+	l.RefreshRepo(ctx, b)
 
 	adapterMounts, err := ln.adapter.Mounts(lc)
 	if err != nil {
@@ -504,6 +505,7 @@ func (l *Launcher) finish(ln *launch, container string, code int, runErr error) 
 			}
 		}
 	}
+	l.RefreshRepo(ctx, b)
 	b.LastActiveAt = time.Now().UTC()
 	if err := l.Store.Save(b); err != nil {
 		l.warnf("saving box: %v", err)

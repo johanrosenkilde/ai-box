@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 	"github.com/johanrosenkilde/ai-box/internal/prompt"
+	"github.com/johanrosenkilde/ai-box/internal/repo"
 	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
@@ -272,10 +272,22 @@ func (l *Launcher) git(ctx context.Context, dir string, args ...string) (string,
 	if l.Git != nil {
 		return l.Git(ctx, dir, args...)
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return repo.ExecGit(ctx, dir, args...)
+}
+
+// RefreshRepo detects the repo of the box's primary folder again and stores
+// it in b, without saving. A blank box has no repo, and a missing primary
+// folder keeps the repo it has. The launcher calls it at launch, at resume
+// and when the box exits; the restart after an F1 change calls it too.
+func (l *Launcher) RefreshRepo(ctx context.Context, b *box.Box) {
+	if b.Blank || b.Stealth {
+		return
+	}
+	if _, err := os.Stat(b.Primary.Host); err != nil {
+		return
+	}
+	r := repo.Detect(ctx, l.git, b.Primary.Host)
+	b.Repo = &r
 }
 
 // gitIdentity returns the git author and committer variables from the host's
