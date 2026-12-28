@@ -28,7 +28,7 @@ type ConfigOptions struct {
 }
 
 // Config returns the tmux config for a box. It doesn't depend on the user's
-// own tmux config. F1 is the only key binding.
+// own tmux config. F1 is the only key binding, in two encodings.
 func Config(o ConfigOptions) (string, error) {
 	for _, v := range []string{o.Self, o.BoxID} {
 		if v == "" || strings.ContainsAny(v, "'\"\\$#\n\r") {
@@ -66,7 +66,12 @@ func Config(o ConfigOptions) (string, error) {
 	w("set -g window-status-current-format ''")
 	w("set -g set-titles on")
 	w("set -g set-titles-string \"#(%s internal status --title %s)\"", self, o.BoxID)
-	w("bind-key -n F1 display-popup -E -w 90%% -h 90%% \"%s internal menu %s\"", self, o.BoxID)
+	// Ghostty sends F1 as ESC [ P, which tmux doesn't map to F1, so the same
+	// popup is bound to a user key that matches that sequence.
+	w("set -g user-keys[0] '\\e[P'")
+	popup := fmt.Sprintf("display-popup -E -w 90%%%% -h 90%%%% \"%s internal menu %s\"", self, o.BoxID)
+	w("bind-key -n F1 " + popup)
+	w("bind-key -n User0 " + popup)
 	return b.String(), nil
 }
 

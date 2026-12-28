@@ -20,4 +20,6 @@ set -g window-status-format ''
 set -g window-status-current-format ''
 set -g set-titles on
 set -g set-titles-string "#('/opt/ai box/ai-box' internal status --title 6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11)"
+set -g user-keys[0] '\e[P'
 bind-key -n F1 display-popup -E -w 90% -h 90% "'/opt/ai box/ai-box' internal menu 6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11"
+bind-key -n User0 display-popup -E -w 90% -h 90% "'/opt/ai box/ai-box' internal menu 6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11"
