@@ -227,6 +227,7 @@ func (s *Session) wait(ctx context.Context) (int, error) {
 func (s *Session) Close() string {
 	if s.started {
 		s.tmux(context.Background(), "kill-server").Run()
+		defer os.Remove(SocketPath(s.env(), s.o.BoxID))
 		if s.attached != nil {
 			select {
 			case <-s.attached:

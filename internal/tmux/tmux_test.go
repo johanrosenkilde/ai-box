@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,5 +195,68 @@ func TestConfigKeepsMouseBindings(t *testing.T) {
 	}
 	if got := run("list-keys", "-T", "prefix"); strings.Contains(got, "bind-key") {
 		t.Errorf("prefix table isn't empty:\n%s", got)
+	}
+}
+
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "aibx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
+
+func TestCloseRemovesTheSocket(t *testing.T) {
+	tmuxBin := requireTmux(t)
+	dir := t.TempDir()
+	tmp := shortTempDir(t)
+	env := append(os.Environ(), "TMUX_TMPDIR="+tmp)
+	id := "test-sock-" + filepath.Base(dir)
+	s := New(Options{
+		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: "/bin/true", BoxID: id,
+		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: env,
+	})
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Run(ctx, docker.RunSpec{Args: []string{"run"}}); err != nil {
+		t.Fatal(err)
+	}
+	sock := SocketPath(env, id)
+	if _, err := os.Stat(sock); err != nil {
+		t.Fatalf("socket missing while running: %v", err)
+	}
+	s.Close()
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Errorf("socket still there after Close: %v", err)
+	}
+}
+
+func TestSweepStaleSockets(t *testing.T) {
+	dir := shortTempDir(t)
+	listen := func(name string) *net.UnixListener {
+		l, err := net.Listen("unix", filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ul := l.(*net.UnixListener)
+		ul.SetUnlinkOnClose(false)
+		return ul
+	}
+	listen("ai-box-stale").Close()
+	listen("other-stale").Close()
+	live := listen("ai-box-live")
+	defer live.Close()
+	os.WriteFile(filepath.Join(dir, "ai-box-file"), nil, 0o600)
+	if n := SweepStaleSockets(dir); n != 1 {
+		t.Errorf("removed %d sockets", n)
+	}
+	for name, want := range map[string]bool{"ai-box-stale": false, "other-stale": true, "ai-box-live": true, "ai-box-file": true} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", name, err == nil, want)
+		}
 	}
 }

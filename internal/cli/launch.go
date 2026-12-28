@@ -244,6 +244,7 @@ func useTmux(cmd *cobra.Command, l *launch.Launcher, runner *docker.Exec) {
 		fmt.Fprintf(stderr, "warn: running without tmux: %v\n", err)
 		return
 	}
+	tmux.SweepStaleSockets(tmux.SocketDir(os.Environ()))
 	in, _ := cmd.InOrStdin().(*os.File)
 	l.TTY = true
 	l.NewFrontend = func(id string) launch.Frontend {

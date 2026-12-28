@@ -914,6 +914,9 @@ and as the sequence `ESC [ P` that Ghostty sends for it. The config empties
 the prefix table and keeps tmux's default mouse and copy-mode bindings. Mouse
 scrolling, a large scrollback, OSC 52 copying, Shift+Enter and Ctrl+Enter work.
 
+When the box ends, ai-box removes the server's socket. At startup it removes
+the `ai-box-*` sockets in tmux's socket folder that no server listens on.
+
 The pane runs a small script that sources the container's environment from a
 private file in the run folder, runs `docker run`, records the exit code and
 signals the launcher. The pane stays after the container exits
