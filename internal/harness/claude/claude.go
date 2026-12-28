@@ -120,16 +120,20 @@ func (*Adapter) Relocate(stateDir, oldBox, newBox string) error {
 
 // StatusHooks generates a settings file whose hooks call ai-box-status. The
 // file is passed with --settings, because the host's settings.json is mounted
-// read-only.
+// read-only. It also skips the bypass-permissions warning, since every box
+// runs with --dangerously-skip-permissions.
 func (*Adapter) StatusHooks(lc harness.LaunchContext) (harness.Contribution, error) {
 	hook := func(state string) []any {
 		return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "ai-box-status " + state}}}}
 	}
-	settings := map[string]any{"hooks": map[string]any{
-		"UserPromptSubmit": hook("busy"),
-		"Stop":             hook("idle"),
-		"SessionStart":     hook("idle"),
-	}}
+	settings := map[string]any{
+		"skipDangerousModePermissionPrompt": true,
+		"hooks": map[string]any{
+			"UserPromptSubmit": hook("busy"),
+			"Stop":             hook("idle"),
+			"SessionStart":     hook("idle"),
+		},
+	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return harness.Contribution{}, err

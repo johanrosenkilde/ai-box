@@ -1,6 +1,6 @@
 # The Claude Code harness layer. It relies only on what every base image
 # provides: node, npm, bash, sudo, git and plain /etc/passwd and /etc/group.
-ARG BASE_IMAGE
+ARG BASE_IMAGE=ai-box-base
 FROM ${BASE_IMAGE}
 
 ARG CLAUDE_VERSION

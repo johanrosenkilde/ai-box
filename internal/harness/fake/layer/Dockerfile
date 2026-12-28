@@ -1,4 +1,4 @@
-ARG BASE_IMAGE
+ARG BASE_IMAGE=ai-box-base
 FROM ${BASE_IMAGE}
 COPY ai-box-status /usr/local/bin/ai-box-status
 COPY entrypoint.sh /usr/local/bin/ai-box-entrypoint

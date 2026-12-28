@@ -58,6 +58,7 @@ func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) er
 	default:
 		return err
 	}
+	cfg["bypassPermissionsModeAccepted"] = true
 	// A subscription-style key would move the box off API billing.
 	delete(cfg, "primaryApiKey")
 
