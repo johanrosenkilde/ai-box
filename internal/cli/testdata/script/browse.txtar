@@ -57,13 +57,12 @@ exists transcript-first-box-aaaaaaaa.md
 ! ai-box transcribe bbbb
 stderr 'no conversation yet'
 
-# rm asks first.
-stdin no
-! ai-box rm bbbb
-stderr 'not deleted'
-exists data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/box.json
+# rm refuses without a terminal, unless --yes is given.
 stdin yes
-ai-box rm bbbb
+! ai-box rm bbbb
+stderr 'use --yes'
+exists data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/box.json
+ai-box rm --yes bbbb
 ! exists data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
 ai-box ls
 ! stdout 'bbbbbbbb'

@@ -818,7 +818,7 @@ ai-box search [--repo NAME] [--folder PATH] [--harness H] [--since DUR] [--json]
 ai-box transcribe [-o FILE] [BOX]
 ai-box move [--keep-old] BOX PATH
 ai-box profiles
-ai-box rm BOX...
+ai-box rm [-y] BOX...
 ```
 
 - Flags follow POSIX and GNU conventions through cobra. A word that isn't a
@@ -870,8 +870,9 @@ ai-box rm BOX...
 - `profiles` prints one line per profile: its name, a marker for the default
   profile, its parent, and the env variable names, mount targets and other
   keys it sets, never values. An invalid profile is shown with its error.
-- `rm` deletes stopped boxes, including their state and work folder, after
-  confirmation.
+- `rm` deletes stopped boxes, including their state and work folder. When
+  stdin is a terminal it asks `[y/N]` first. Without a terminal it refuses
+  unless `--yes` (`-y`) is given, which also skips the question in a terminal.
 
 Messages go to stderr with the prefix `ai-box:`, `warn:` or `error:`.
 ai-box's own errors exit with code 2. Otherwise ai-box exits with the

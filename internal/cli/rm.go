@@ -10,10 +10,18 @@ import (
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
+	"github.com/johanrosenkilde/ai-box/internal/termutil"
 )
 
+// stdinIsTerminal reports whether the command reads from a terminal. Tests
+// replace it.
+var stdinIsTerminal = func(cmd *cobra.Command) bool {
+	return termutil.IsTerminal(cmd.InOrStdin())
+}
+
 func newRmCmd() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	c := &cobra.Command{
 		Use:   "rm BOX...",
 		Short: "Delete stopped boxes, with their state and working folder",
 		Args:  cobra.MinimumNArgs(1),
@@ -37,14 +45,19 @@ func newRmCmd() *cobra.Command {
 					boxes = append(boxes, b)
 				}
 			}
-			var names []string
-			for _, b := range boxes {
-				names = append(names, launch.ShortID(b.ID)+" "+quoteTitle(b.Title))
-			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Delete %d box(es), with their state and working folder?\n  %s\n[y/N] ", len(boxes), strings.Join(names, "\n  "))
-			answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-			if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-				return errors.New("not deleted")
+			if !yes {
+				if !stdinIsTerminal(cmd) {
+					return errors.New("refusing to delete without a terminal to confirm; use --yes")
+				}
+				var names []string
+				for _, b := range boxes {
+					names = append(names, launch.ShortID(b.ID)+" "+quoteTitle(b.Title))
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "Delete %d box(es), with their state and working folder?\n  %s\n[y/N] ", len(boxes), strings.Join(names, "\n  "))
+				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+					return errors.New("not deleted")
+				}
 			}
 			for _, b := range boxes {
 				if err := store.Delete(b.ID); err != nil {
@@ -55,6 +68,8 @@ func newRmCmd() *cobra.Command {
 			return nil
 		},
 	}
+	c.Flags().BoolVarP(&yes, "yes", "y", false, "delete without asking")
+	return c
 }
 
 func quoteTitle(t string) string {
