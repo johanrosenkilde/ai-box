@@ -164,3 +164,35 @@ func TestConfigIsLoadedByTmux(t *testing.T) {
 		t.Errorf("prefix table is not empty: %q", out)
 	}
 }
+
+func TestConfigKeepsMouseBindings(t *testing.T) {
+	bin := requireTmux(t)
+	dir := t.TempDir()
+	conf, err := Config(ConfigOptions{BoxID: "x", Self: "/bin/true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confFile := filepath.Join(dir, "tmux.conf")
+	if err := os.WriteFile(confFile, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := "ai-box-test-mouse-" + filepath.Base(dir)
+	run := func(args ...string) string {
+		out, _ := exec.Command(bin, append([]string{"-L", server}, args...)...).CombinedOutput()
+		return string(out)
+	}
+	run("-f", confFile, "new-session", "-d", "-s", SessionName, "sleep 30")
+	defer run("kill-server")
+	root := run("list-keys", "-T", "root")
+	for _, want := range []string{"WheelUpPane", "MouseDrag1Pane", "F1", "User0"} {
+		if !strings.Contains(root, want) {
+			t.Errorf("root table lacks %s:\n%s", want, root)
+		}
+	}
+	if !strings.Contains(run("list-keys", "-T", "copy-mode"), "WheelUpPane") {
+		t.Error("copy-mode table lacks WheelUpPane")
+	}
+	if got := run("list-keys", "-T", "prefix"); strings.Contains(got, "bind-key") {
+		t.Errorf("prefix table isn't empty:\n%s", got)
+	}
+}

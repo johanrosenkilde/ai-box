@@ -909,8 +909,10 @@ When stdin and stdout are terminals, tmux 3.2 or later is installed and
 `--plain` isn't given, the container runs in a private tmux server
 (`tmux -L ai-box-<id>`) with a generated config. Without a usable tmux, ai-box
 warns and runs plain. The config doesn't depend on the user's tmux config, and
-it works inside an outer tmux. F1 is the only key binding. Mouse scrolling, a
-large scrollback, OSC 52 copying, Shift+Enter and Ctrl+Enter work.
+it works inside an outer tmux. F1 is the only key binding, bound both as F1
+and as the sequence `ESC [ P` that Ghostty sends for it. The config empties
+the prefix table and keeps tmux's default mouse and copy-mode bindings. Mouse
+scrolling, a large scrollback, OSC 52 copying, Shift+Enter and Ctrl+Enter work.
 
 The pane runs a small script that sources the container's environment from a
 private file in the run folder, runs `docker run`, records the exit code and
