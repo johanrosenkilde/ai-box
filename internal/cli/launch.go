@@ -87,23 +87,71 @@ func runNew(cmd *cobra.Command, args []string, o *newOptions) error {
 
 func newResumeCmd() *cobra.Command {
 	var profile string
-	var plain bool
+	var plain, last bool
 	cmd := &cobra.Command{
-		Use:   "resume [flags] BOX",
+		Use:   "resume [flags] [BOX]",
 		Short: "Resume a box",
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			l, err := newLauncher(cmd)
+			store, err := openStore(cmd)
 			if err != nil {
 				return err
 			}
-			code, err := l.Resume(cmd.Context(), launch.ResumeRequest{Box: args[0], Profile: profile})
-			return exitWith(code, err)
+			ref := ""
+			if len(args) == 1 {
+				ref = args[0]
+			}
+			if last {
+				if ref != "" {
+					return &UsageError{Msg: "--last takes no box"}
+				}
+				b, err := lastBox(cmd, store)
+				if err != nil {
+					return err
+				}
+				ref = b.ID
+			} else {
+				b, err := resolveBox(cmd, store, ref)
+				if err != nil {
+					return err
+				}
+				ref = b.ID
+			}
+			return resumeBox(cmd, ref, profile)
 		},
 	}
 	cmd.Flags().StringVarP(&profile, "profile", "p", "", "profile to use")
 	cmd.Flags().BoolVar(&plain, "plain", false, "run without tmux")
+	cmd.Flags().BoolVar(&last, "last", false, "resume the most recent stopped box of this repo")
 	return cmd
+}
+
+// lastBox is the most recently active stopped box of the current folder's
+// repo.
+func lastBox(cmd *cobra.Command, store *box.Store) (*box.Box, error) {
+	cur, err := currentRepo(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	rows, err := loadRows(cmd, store)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if !r.Stealth && !r.Running && r.Repo != nil && r.Repo.ID == cur.ID {
+			return r.Box, nil
+		}
+	}
+	return nil, fmt.Errorf("no stopped box for the repo %s", cur.ID)
+}
+
+func resumeBox(cmd *cobra.Command, ref, profile string) error {
+	l, err := newLauncher(cmd)
+	if err != nil {
+		return err
+	}
+	code, err := l.Resume(cmd.Context(), launch.ResumeRequest{Box: ref, Profile: profile})
+	return exitWith(code, err)
 }
 
 func exitWith(code int, err error) error {

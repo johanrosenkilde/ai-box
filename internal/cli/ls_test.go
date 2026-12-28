@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,12 +20,17 @@ func lsStore(t *testing.T) (*box.Store, string) {
 	t.Helper()
 	root := t.TempDir()
 	store := box.NewStore(root)
+	repos := map[string]*box.Repo{
+		"11111111-1111-4111-8111-111111111111": {ID: "github.com/o/x", Source: box.RepoRemote},
+		"22222222-2222-4222-8222-222222222222": {ID: "github.com/o/x", Source: box.RepoRemote},
+		"33333333-3333-4333-8333-333333333333": {ID: "x", Source: box.RepoFolder},
+	}
 	mk := func(id, title string, ago time.Duration) {
 		_, err := store.Create(box.Box{
 			ID: id, Harness: "claude", Profile: "default", Title: title,
 			CreatedAt: lsNow.Add(-ago), LastActiveAt: lsNow.Add(-ago),
 			Primary:   box.Mount{Host: "/Users/test/code/x", Box: "/work/x", Mode: "rw"},
-			SessionID: "657f6892-69c9-4753-9e27-9260f079dab1",
+			SessionID: "657f6892-69c9-4753-9e27-9260f079dab1", Repo: repos[id],
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -78,4 +85,64 @@ func TestLsGolden(t *testing.T) {
 	ph := map[string]string{root: "$DATA"}
 	testutil.Golden(t, "ls/text.txt", text.String(), ph)
 	testutil.Golden(t, "ls/json.txt", js.String(), ph)
+}
+
+func TestShowGolden(t *testing.T) {
+	store, root := lsStore(t)
+	rows, err := ListRows(store, lsNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text, js bytes.Buffer
+	writeShow(&text, rows[0], false)
+	writeShow(&js, rows[0], true)
+	ph := map[string]string{root: "$DATA"}
+	testutil.Golden(t, "show/text.txt", text.String(), ph)
+	testutil.Golden(t, "show/json.txt", js.String(), ph)
+}
+
+func TestFilters(t *testing.T) {
+	store, _ := lsStore(t)
+	rows, _ := ListRows(store, lsNow)
+	ids := func(f boxFilter) string {
+		var out []string
+		for _, r := range filterRows(rows, f, true) {
+			out = append(out, r.ID[:1])
+		}
+		return strings.Join(out, "")
+	}
+	for _, tc := range []struct {
+		name string
+		f    boxFilter
+		want string
+	}{
+		{"no filter shows everything, stealth included", boxFilter{}, "1234"},
+		{"repo by full ID", boxFilter{repo: "github.com/o/x"}, "12"},
+		{"repo by short form", boxFilter{repo: "o/x"}, "12"},
+		{"repo by folder-source ID", boxFilter{repo: "x"}, "3"},
+		{"unknown repo", boxFilter{repo: "nope"}, ""},
+		{"folder", boxFilter{folder: "/Users/test/code/x"}, "123"},
+		{"other folder", boxFilter{folder: "/Users/test/code/y"}, ""},
+		{"both", boxFilter{repo: "o/x", folder: "/Users/test/code/x"}, "12"},
+	} {
+		if got := ids(tc.f); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestResolveFilterDots(t *testing.T) {
+	ff := filterFlags{repo: "o/x", folder: "sub/../dir"}
+	f, _ := ff.resolve(context.Background(), "/w/proj")
+	if f.repo != "o/x" || f.folder != "/w/proj/dir" {
+		t.Errorf("%+v", f)
+	}
+	ff = filterFlags{folder: "."}
+	if f, _ := ff.resolve(context.Background(), "/w/proj"); f.folder != "/w/proj" {
+		t.Errorf("%+v", f)
+	}
+	ff = filterFlags{repo: "."}
+	if f, _ := ff.resolve(context.Background(), t.TempDir()); f.repo == "" || f.repo == "." {
+		t.Errorf("%+v", f)
+	}
 }

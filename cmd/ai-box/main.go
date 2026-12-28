@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/johanrosenkilde/ai-box/internal/cli"
+	_ "github.com/johanrosenkilde/ai-box/internal/harness/claude"
 )
 
 func main() {

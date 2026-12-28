@@ -244,42 +244,54 @@ func (l *Launcher) Resume(ctx context.Context, req ResumeRequest) (int, error) {
 }
 
 // FindBox resolves an ID prefix or an exact title to a box.
-func (l *Launcher) FindBox(ref string) (*box.Box, error) {
+func (l *Launcher) FindBox(ref string) (*box.Box, error) { return FindBox(l.Store, ref) }
+
+// AmbiguousRefError is returned when a reference matches several boxes.
+type AmbiguousRefError struct {
+	Ref string
+	IDs []string // full IDs of the matches
+	Msg string
+}
+
+func (e *AmbiguousRefError) Error() string { return e.Msg }
+
+// FindBox resolves an ID prefix or an exact title to a box.
+func FindBox(store *box.Store, ref string) (*box.Box, error) {
 	if ref == "" {
-		return nil, fmt.Errorf("%w: resume needs a box ID or title", ErrUsage)
+		return nil, fmt.Errorf("%w: a box ID or title is needed", ErrUsage)
 	}
-	b, err := l.Store.FindByPrefix(ref)
+	b, err := store.FindByPrefix(ref)
 	if err == nil {
 		return b, nil
 	}
 	var amb *box.AmbiguousError
 	if errors.As(err, &amb) {
-		return nil, fmt.Errorf("%q matches several boxes: %s", ref, strings.Join(shortAll(amb.Matches), ", "))
+		return nil, &AmbiguousRefError{Ref: ref, IDs: amb.Matches,
+			Msg: fmt.Sprintf("%q matches several boxes: %s", ref, strings.Join(shortAll(amb.Matches), ", "))}
 	}
 	if !errors.Is(err, box.ErrNotFound) && !errors.Is(err, box.ErrPrefixShort) {
 		return nil, err
 	}
-	all, lerr := l.Store.List()
+	all, lerr := store.List()
 	if lerr != nil {
 		return nil, lerr
 	}
-	var matches []*box.Box
+	var ids []string
+	var match *box.Box
 	for _, c := range all {
 		if c.Title == ref {
-			matches = append(matches, c)
+			match = c
+			ids = append(ids, c.ID)
 		}
 	}
-	switch len(matches) {
+	switch len(ids) {
 	case 0:
 		return nil, fmt.Errorf("no box matches %q", ref)
 	case 1:
-		return matches[0], nil
+		return match, nil
 	}
-	ids := make([]string, len(matches))
-	for i, m := range matches {
-		ids[i] = ShortID(m.ID)
-	}
-	return nil, fmt.Errorf("the title %q matches several boxes: %s", ref, strings.Join(ids, ", "))
+	return nil, &AmbiguousRefError{Ref: ref, IDs: ids,
+		Msg: fmt.Sprintf("the title %q matches several boxes: %s", ref, strings.Join(shortAll(ids), ", "))}
 }
 
 func shortAll(ids []string) []string {

@@ -1,0 +1,87 @@
+# ls shows all boxes, with or without a terminal, unless filters are given.
+ai-box ls
+stdout 'aaaaaaaa'
+stdout 'bbbbbbbb'
+stdout 'o/x'
+
+ai-box ls --repo o/x
+stdout 'aaaaaaaa'
+! stdout 'bbbbbbbb'
+
+ai-box ls --repo github.com/o/other
+stdout 'bbbbbbbb'
+! stdout 'aaaaaaaa'
+
+ai-box ls --folder /srv/one --json
+stdout '"repo":\{"id":"github.com/o/x","source":"remote"\}'
+! stdout 'bbbbbbbb'
+
+# A relative folder is relative to the current folder.
+cd proj
+ai-box ls --folder .
+! stdout 'aaaaaaaa'
+cd ..
+
+# --repo and --folder need a value.
+! ai-box ls --repo
+stderr 'needs an argument'
+
+# show.
+ai-box show aaaa
+stdout 'Repo:        o/x \(github.com/o/x\)'
+ai-box show --json bbbb
+stdout '"title":"other box"'
+! ai-box show
+stderr 'a box ID or title is needed'
+
+# search without a terminal prints JSON lines for all boxes.
+ai-box search tmux
+stdout '"box":"aaaaaaaa-'
+stdout '"snippet":"Use the TMUX paste buffer."'
+! stdout 'bbbbbbbb'
+ai-box search --repo o/other tmux
+! stdout .
+ai-box search --harness fake --since 36500d --json PASTE
+stdout 'aaaaaaaa'
+ai-box search nonsense-nothing
+! stdout .
+
+# transcribe.
+ai-box transcribe -o - aaaa
+stdout '# first box'
+stdout '## Assistant'
+stdout 'Use the TMUX paste buffer.'
+ai-box transcribe aaaa
+stderr 'wrote .*transcript-first-box-aaaaaaaa.md'
+exists transcript-first-box-aaaaaaaa.md
+! ai-box transcribe bbbb
+stderr 'no conversation yet'
+
+# rm asks first.
+stdin no
+! ai-box rm bbbb
+stderr 'not deleted'
+exists data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/box.json
+stdin yes
+ai-box rm bbbb
+! exists data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+ai-box ls
+! stdout 'bbbbbbbb'
+
+# resume without a box needs a terminal.
+! ai-box resume
+stderr 'a box ID or title is needed when there is no terminal'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"
+-- data/boxes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/box.json --
+{"schema":1,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","created_at":"2026-12-01T10:00:00Z","last_active_at":"2026-12-02T10:00:00Z","harness":"fake","profile":"default","title":"first box","title_source":"user","blank":false,"primary":{"host":"/srv/one","box":"/work/one","mode":"rw"},"repo":{"id":"github.com/o/x","source":"remote"},"mounts":[],"harness_args":[],"session_id":"s1","imported_from":null}
+-- data/boxes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/state/.fake/s1.jsonl --
+{"role":"user","text":"How do I paste in tmux?","time":"2026-12-01T10:00:00Z"}
+{"role":"assistant","text":"Use the TMUX paste buffer.","time":"2026-12-01T10:01:00Z"}
+-- data/boxes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/box.json --
+{"schema":1,"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","created_at":"2026-12-01T09:00:00Z","last_active_at":"2026-12-01T09:00:00Z","harness":"fake","profile":"default","title":"other box","title_source":"user","blank":false,"primary":{"host":"/srv/two","box":"/work/two","mode":"rw"},"repo":{"id":"github.com/o/other","source":"remote"},"mounts":[],"harness_args":[],"session_id":"s2","imported_from":null}
+-- no --
+no
+-- yes --
+y

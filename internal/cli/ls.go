@@ -12,7 +12,6 @@ import (
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
-	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/status"
 )
 
@@ -50,45 +49,42 @@ func ListRows(store *box.Store, now time.Time) ([]Row, error) {
 }
 
 func newLsCmd() *cobra.Command {
-	var all, here, asJSON bool
+	var all, asJSON bool
+	var ff filterFlags
 	cmd := &cobra.Command{
 		Use:   "ls [flags]",
 		Short: "List boxes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := paths.FromEnv()
+			store, err := openStore(cmd)
 			if err != nil {
 				return err
 			}
-			store := box.NewStore(p.BoxesDir())
-			now := time.Now()
-			if err := status.Sweep(store, now); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warn: cleaning stale status files: %v\n", err)
-			}
-			rows, err := ListRows(store, now)
+			cwd, err := os.Getwd()
 			if err != nil {
 				return err
 			}
-			cwd := ""
-			if here {
-				if cwd, err = os.Getwd(); err != nil {
-					return err
-				}
+			f, err := ff.resolve(cmd.Context(), cwd)
+			if err != nil {
+				return err
 			}
-			rows = filterRows(rows, cwd, all)
-			return writeLs(cmd.OutOrStdout(), rows, asJSON, now)
+			rows, err := loadRows(cmd, store)
+			if err != nil {
+				return err
+			}
+			return writeLs(cmd.OutOrStdout(), filterRows(rows, f, all), asJSON, timeNow())
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all boxes, not only the last 50")
-	cmd.Flags().BoolVar(&here, "here", false, "only boxes whose primary folder is the current folder")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object per line")
+	ff.add(cmd)
 	return cmd
 }
 
-func filterRows(rows []Row, here string, all bool) []Row {
+func filterRows(rows []Row, f boxFilter, all bool) []Row {
 	var out []Row
 	for _, r := range rows {
-		if here != "" && r.Primary.Host != here {
+		if f.active() && !f.match(r.Box) {
 			continue
 		}
 		out = append(out, r)
@@ -97,6 +93,14 @@ func filterRows(rows []Row, here string, all bool) []Row {
 		out = out[:DefaultListLimit]
 	}
 	return out
+}
+
+// rowWhen is the age of a box, or its status while it runs.
+func rowWhen(r Row, now time.Time) string {
+	if r.Running {
+		return r.State
+	}
+	return age(now.Sub(r.LastActiveAt))
 }
 
 func writeLs(w io.Writer, rows []Row, asJSON bool, now time.Time) error {
@@ -111,15 +115,14 @@ func writeLs(w io.Writer, rows []Row, asJSON bool, now time.Time) error {
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, r := range rows {
-		when := age(now.Sub(r.LastActiveAt))
-		if r.Running {
-			when = r.State
+		folder, title, rp := r.Primary.Host, r.Title, "-"
+		if r.Repo != nil {
+			rp = r.Repo.Short()
 		}
-		folder, title := r.Primary.Host, r.Title
 		if r.Stealth {
 			folder, title = "-", "(stealth)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", launch.ShortID(r.ID), when, r.Harness, r.Profile, folder, title)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", launch.ShortID(r.ID), rowWhen(r, now), r.Harness, r.Profile, rp, folder, title)
 	}
 	return tw.Flush()
 }
