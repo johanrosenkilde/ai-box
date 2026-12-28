@@ -339,7 +339,8 @@ Done: tests pass.
 ### M11. Picker, ls, show, search, transcribe
 
 Build: `internal/ui/picker`, `ls` (extending the M7b command with the repo
-column, `--repo[=NAME]` and `--folder PATH`), `show`, `search` (interactive
+column, `--repo NAME` and `--folder PATH`, where `.` means the current folder's repo or
+the current folder), `show`, `search` (interactive
 and `--json`, same filters), `transcribe`, `rm`, `resume` without arguments
 and with `--last`. There is no `--here` flag. The picker starts with the boxes
 of the current repo when there are any, and with all boxes otherwise.

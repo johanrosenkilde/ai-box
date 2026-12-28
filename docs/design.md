@@ -811,10 +811,10 @@ version and when ai-box last checked for a new one. At launch:
 ai-box [new] [-p PROFILE] [-m PATH[:rw]]... [--blank] [--stealth]
              [--title TITLE] [--plain] [--update] [-- HARNESS ARGS...]
 ai-box resume [-p PROFILE] [--plain] [--last] [BOX]
-ai-box ls [-a] [--repo[=NAME]] [--folder PATH] [--json]
+ai-box ls [-a] [--repo NAME] [--folder PATH] [--json]
 ai-box show [--json] BOX
 ai-box shell BOX [-- CMD...]
-ai-box search [--repo[=NAME]] [--folder PATH] [--harness H] [--since DUR] [--json] QUERY
+ai-box search [--repo NAME] [--folder PATH] [--harness H] [--since DUR] [--json] QUERY
 ai-box transcribe [-o FILE] [BOX]
 ai-box move [--keep-old] BOX PATH
 ai-box profiles
@@ -833,11 +833,16 @@ ai-box rm BOX...
   boxes. `--last` resumes the most recently active stopped box of the current
   repo without asking, and fails when there is none. A resume uses the box's
   recorded mounts, wherever it is run from.
-- `ls` and `search` use all boxes by default. `--repo` without a value limits
-  them to the repo of the current folder, and `--repo=NAME` to the repo `NAME`
-  (its full id or its short form). `--folder PATH` limits them to boxes whose
-  primary folder is `PATH`. The optional value of `--repo` has to be attached
-  with `=`.
+- `--repo NAME` limits `ls`, `search` and the picker to the repo `NAME` (its
+  full id or its short form), and `--folder PATH` to boxes whose primary
+  folder is `PATH`. Both always take a value. `.` stands for the current
+  folder's repo in `--repo .` and for the current folder in `--folder .`.
+- `ls` prints the same output whether or not stdout is a terminal, and shows
+  all boxes unless a filter is given. `search` with `--json` or without a
+  terminal also searches all boxes unless a filter is given. The interactive
+  picker (`resume`, and `search` in a terminal) is the only place with a
+  default filter: it starts with the current repo's boxes, and `--repo` and
+  `--folder` narrow it instead.
 - `ls` lists boxes (and running stealth boxes), newest activity first: short ID, age or the harness
   status (`busy`, `idle`), harness, profile, repo (short form), primary folder
   and title. By default it shows the last 50 boxes; `-a` shows all. `--json`
