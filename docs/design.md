@@ -523,6 +523,7 @@ type Adapter interface {
 
     // State
     InitState(stateDir string, b *box.Box, host HostInfo) error // once, at box creation
+    PrepareLaunch(lc LaunchContext) error                       // before every container start
     Mounts(ctx LaunchContext) ([]mount.Mount, error)    // state and shared config
     PromptPath() string                                 // in-box path of the prompt
 
@@ -605,7 +606,11 @@ prompt asset, and a contract test with fixtures (section 15.3).
   with `/work` and the box path of every mount trusted, per-project MCP
   settings copied from
   the host project to the box path, and the API key approved when one is set.
-  The copy is kept with the box.
+  The copy is kept with the box. Every mounted folder is trusted, because the
+  mounts decide what the box can reach and that replaces Claude Code's own
+  trust prompts. `PrepareLaunch` runs before every container start (launch,
+  resume and F1 restart) and sets the trust again for `/work` and the box
+  path of every current mount, so mounts added in the F1 menu are trusted.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
   read-write, `.claude.json` at `/home/user/.claude.json` read-write. Shared
   config from the host is mounted read-only on top of the private folder:

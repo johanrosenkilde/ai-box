@@ -97,6 +97,9 @@ type Adapter interface {
 
 	// State
 	InitState(stateDir string, b *box.Box, host HostInfo) error
+	// PrepareLaunch updates the state before every container start, which
+	// includes resumes and F1 restarts, so it sees the box's current mounts.
+	PrepareLaunch(lc LaunchContext) error
 	Mounts(lc LaunchContext) ([]mount.Mount, error)
 	PromptPath() string
 	// HostPrompt returns the host's global instructions file, which is part

@@ -40,7 +40,7 @@ func EncodePath(p string) string {
 
 // InitState creates the private .claude folder and .claude.json of a new box.
 // The .claude.json is a copy of the host's file in which the /work folders
-// are trusted, the MCP settings of the host project folders are copied to
+// are trusted (see trustMounts), the MCP settings of the host project folders are copied to
 // their box paths, and the API key, when there is one, is approved.
 func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) error {
 	if err := os.MkdirAll(filepath.Join(stateDir, ".claude"), 0o755); err != nil {
@@ -63,7 +63,29 @@ func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) er
 	delete(cfg, "primaryApiKey")
 
 	hostProjects, _ := cfg["projects"].(map[string]any)
-	projects := map[string]any{}
+	delete(cfg, "projects")
+	trustMounts(cfg, b, hostProjects)
+
+	if host.APIKey != "" {
+		approveKey(cfg, host.APIKey)
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stateDir, ".claude.json"), out, 0o600)
+}
+
+// trustMounts sets hasTrustDialogAccepted for /work and for the box path of
+// every mount of the box. Every mounted folder is trusted: the mounts decide
+// what the box can reach, and that replaces Claude Code's own trust prompts.
+// When hostProjects is not nil, the MCP settings of a mount's host folder are
+// copied to its box path.
+func trustMounts(cfg map[string]any, b *box.Box, hostProjects map[string]any) {
+	projects, _ := cfg["projects"].(map[string]any)
+	if projects == nil {
+		projects = map[string]any{}
+	}
 	trust := func(boxPath string) map[string]any {
 		p, _ := projects[boxPath].(map[string]any)
 		if p == nil {
@@ -86,15 +108,29 @@ func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) er
 		}
 	}
 	cfg["projects"] = projects
+}
 
-	if host.APIKey != "" {
-		approveKey(cfg, host.APIKey)
+// PrepareLaunch trusts the box paths of the current mounts in the box's
+// .claude.json. It runs at every container start, so that mounts added in
+// the F1 menu are trusted after the restart.
+func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
+	path := filepath.Join(lc.StateDir, ".claude.json")
+	cfg := map[string]any{}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("reading the box's .claude.json: %w", err)
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
 	}
+	trustMounts(cfg, lc.Box, nil)
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(stateDir, ".claude.json"), out, 0o600)
+	return os.WriteFile(path, out, 0o600)
 }
 
 // approveKey records the key's last 20 characters as approved, which is how

@@ -167,3 +167,35 @@ func TestMounts(t *testing.T) {
 		t.Fatalf("mounts differ:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestPrepareLaunchTrustsCurrentMounts(t *testing.T) {
+	state := t.TempDir()
+	start := `{"userID": "u1", "projects": {"/work": {"hasTrustDialogAccepted": false, "allowedTools": ["Bash"]}, "/work/old": {"hasTrustDialogAccepted": true}}}`
+	path := filepath.Join(state, ".claude.json")
+	os.WriteFile(path, []byte(start), 0o600)
+	b := &box.Box{
+		Primary: box.Mount{Host: "/h/x", Box: "/work/x", Mode: "rw"},
+		Mounts:  []box.Mount{{Host: "/h/lib", Box: "/work/lib", Mode: "ro"}, {Host: "/h/docs", Box: "/work/docs", Mode: "rw"}},
+	}
+	if err := (&Adapter{}).PrepareLaunch(harness.LaunchContext{Box: b, StateDir: state}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readJSON(t, path)
+	if cfg["userID"] != "u1" {
+		t.Errorf("other settings lost: %v", cfg)
+	}
+	projects := cfg["projects"].(map[string]any)
+	for _, p := range []string{"/work", "/work/x", "/work/lib", "/work/docs", "/work/old"} {
+		pm, _ := projects[p].(map[string]any)
+		if pm["hasTrustDialogAccepted"] != true {
+			t.Errorf("%s isn't trusted: %v", p, pm)
+		}
+	}
+	if pm := projects["/work"].(map[string]any); pm["allowedTools"] == nil {
+		t.Errorf("project settings lost: %v", pm)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", info.Mode())
+	}
+}

@@ -54,6 +54,8 @@ func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) er
 	return os.MkdirAll(filepath.Join(stateDir, ".fake"), 0o755)
 }
 
+func (*Adapter) PrepareLaunch(harness.LaunchContext) error { return nil }
+
 func (*Adapter) Mounts(lc harness.LaunchContext) ([]mount.Mount, error) {
 	return []mount.Mount{{
 		Host: filepath.Join(lc.StateDir, ".fake"), Box: "/home/user/.fake", Mode: mount.RW, Kind: mount.KindState,

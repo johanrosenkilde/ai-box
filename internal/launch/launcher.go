@@ -527,6 +527,9 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 	}
 	lc.Host.APIKey = l.apiKey(ln.prof, ln.secrets)
 	l.RefreshRepo(ctx, b)
+	if err := ln.adapter.PrepareLaunch(lc); err != nil {
+		return LaunchSpec{}, lc, fmt.Errorf("preparing the harness state: %w", err)
+	}
 
 	adapterMounts, err := ln.adapter.Mounts(lc)
 	if err != nil {
