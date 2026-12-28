@@ -145,12 +145,18 @@ func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
 			hostEnv[k] = v
 		}
 	}
+	tty := termutil.IsTerminal(cmd.InOrStdin()) && termutil.IsTerminal(cmd.OutOrStdout())
+	var prompter launch.MountPrompter
+	if in, ok := cmd.InOrStdin().(*os.File); ok && tty {
+		prompter = &launch.TerminalPrompter{In: in, Out: stderr, Home: home}
+	}
 	return &launch.Launcher{
-		Paths:  p,
-		Store:  box.NewStore(p.BoxesDir()),
-		Docker: runner,
-		Config: cfg,
-		Images: &image.Builder{Runner: runner, Paths: p, Out: stderr},
+		Prompter: prompter,
+		Paths:    p,
+		Store:    box.NewStore(p.BoxesDir()),
+		Docker:   runner,
+		Config:   cfg,
+		Images:   &image.Builder{Runner: runner, Paths: p, Out: stderr},
 		Host: harness.HostInfo{
 			Home: home, UID: os.Getuid(), GID: os.Getgid(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		},
@@ -160,6 +166,6 @@ func newLauncher(cmd *cobra.Command) (*launch.Launcher, error) {
 		Stdin:   cmd.InOrStdin(),
 		Stdout:  cmd.OutOrStdout(),
 		Stderr:  stderr,
-		TTY:     termutil.IsTerminal(cmd.InOrStdin()) && termutil.IsTerminal(cmd.OutOrStdout()),
+		TTY:     tty,
 	}, nil
 }

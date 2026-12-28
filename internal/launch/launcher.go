@@ -53,6 +53,10 @@ type Launcher struct {
 	// runs the git command.
 	Git func(ctx context.Context, dir string, args ...string) (string, error)
 
+	// Prompter asks about missing mounts on resume. When nil, a missing
+	// mount is an error.
+	Prompter MountPrompter
+
 	// Hooks for the parts of a launch that run alongside the container.
 	Status StatusOptions
 }
@@ -205,6 +209,16 @@ func (l *Launcher) Resume(ctx context.Context, req ResumeRequest) (int, error) {
 		return 0, err
 	}
 	defer lock.Release()
+
+	changed, err := ResolveMissingMounts(b, l.Prompter, l.Host.Home, l.Cwd)
+	if err != nil {
+		return 0, err
+	}
+	if changed {
+		if err := l.Store.Save(b); err != nil {
+			return 0, err
+		}
+	}
 
 	name := req.Profile
 	if name == "" {
