@@ -1,0 +1,10 @@
+  [1;38;5;24mResume a box[0m
+  [38;5;59mScope  [0m[1mthis repo: example/site[0m[38;5;59m · 2 boxes[0m[38;5;59m   [0m[1;38;5;24mTab: all boxes (4)[0m
+  [38;5;59mFilter [0m[1;38;5;24m▸ [0m[38;5;59mtype to filter[0m_
+
+  [38;5;59m  WHEN      ID        TITLE           REPO          FOLDER                        HARNESS[0m
+  [1;38;5;17;48;5;189m▸ ● idle    0b5e8f2d  Fix the layout  example/site  …/nested/folder/for/the/site  pi            [0m
+  [38;5;59m    ↳ matched text from the session[0m
+    3d        c27e90ab  Write the docs  example/site  ~/code/site                   claude
+
+  [1;38;5;24m↑ ↓[0m [38;5;59mmove[0m[38;5;59m  ·  [0m[1;38;5;24mEnter[0m [38;5;59mchoose[0m[38;5;59m  ·  [0m[1;38;5;24mTab[0m [38;5;59mscope[0m[38;5;59m  ·  [0m[1;38;5;24mEsc[0m [38;5;59mcancel[0m

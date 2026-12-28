@@ -113,6 +113,7 @@ internal/image/        embedded Dockerfiles, tags, builds, version checks
 internal/launch/       builds a LaunchSpec and runs the box (restart loop)
 internal/tmux/         tmux config generation and session start
 internal/ui/menu/      F1 menu (bubbletea)
+internal/ui/style/     colours and text helpers shared by the menu and the picker
 internal/ui/picker/    box picker used by resume, search and transcribe
 internal/ui/lineedit/  line editor with path completion
 internal/search/       search across boxes
@@ -959,9 +960,22 @@ F1 opens `ai-box internal menu <id>` in a tmux popup:
 | N | Set or clear the title. Applies at once. |
 | T | Write a transcript (section 9). |
 | Enter | Apply staged changes and restart. |
+| ? | Show all keys when the popup is too small for the key help. |
 | Esc, F1, Q | Discard staged changes. |
 
-The menu shows the box ID and staged changes in red. Enter with nothing staged
+The menu has a header with the box title, short ID, profile and repo. Below
+it come the mounts as a table (host path, box path, access and a note) and the
+key help as a table of group, key and action. A staged change has a symbol and
+a word as well as a colour: `+ added`, `~ changed` and `− removed`. A line near
+the bottom summarises the staged changes, and errors appear on their own
+message line with a `!` prefix. A popup that is too small shows a short key
+help, and `?` opens the full one. The colours are adaptive and readable on
+light and dark backgrounds, and `NO_COLOR` turns them off. The background is
+read from `COLORFGBG` and assumed dark otherwise, because a terminal query can
+stall in a popup. The picker uses the same colours. It lists the age or the
+harness state, short ID, title, repo, folder and harness as aligned columns,
+cuts long values with an ellipsis, and drops the rightmost columns on narrow
+terminals. Enter with nothing staged
 closes the menu. Otherwise it checks the changes again, writes them to
 `box.json` and a `restart` request file in the run folder, then stops the
 container with `docker stop`. The launcher sees the request, reloads

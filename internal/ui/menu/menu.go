@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/muesli/termenv"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 	"github.com/johanrosenkilde/ai-box/internal/ui/lineedit"
+	"github.com/johanrosenkilde/ai-box/internal/ui/style"
 )
 
 // Change is what the user staged: the full list of extra mounts, and a new
@@ -49,20 +51,12 @@ const (
 	modeProfile
 )
 
-const (
-	red   = "\x1b[31m"
-	dim   = "\x1b[2m"
-	bold  = "\x1b[1m"
-	reset = "\x1b[0m"
-)
-
 // Model is the bubbletea model of the menu.
 type Model struct {
 	b   *box.Box
 	env Env
 
 	mounts  []box.Mount // staged extra mounts
-	removed []box.Mount // extra mounts that were removed
 	profile string      // staged profile
 
 	cursor  int // 0 is the primary folder
@@ -71,6 +65,11 @@ type Model struct {
 	profIdx int
 	msg     string
 	msgErr  bool
+
+	theme    *style.Theme
+	width    int
+	height   int
+	helpPage bool // the full key help replaces the mount list
 
 	// Done is set when the menu should close, and Applied when it closes
 	// because the changes were applied.
@@ -82,7 +81,7 @@ func New(b *box.Box, env Env) *Model {
 	if env.Check == nil {
 		env.Check = func(host string) error { _, err := os.Stat(host); return err }
 	}
-	m := &Model{b: b, env: env, profile: b.Profile}
+	m := &Model{b: b, env: env, profile: b.Profile, theme: style.New(termenv.Ascii, true)}
 	m.mounts = append(m.mounts, b.Mounts...)
 	return m
 }
@@ -124,14 +123,28 @@ func (m *Model) Input() string { return string(m.input) }
 // Title is the title that the menu shows.
 func (m *Model) Title() string { return m.b.Title }
 
+// SetTheme sets the colours. A new model has no colours.
+func (m *Model) SetTheme(t *style.Theme) { m.theme = t }
+
 func (m *Model) Init() tea.Cmd { return nil }
 
 func (m *Model) say(msg string)  { m.msg, m.msgErr = msg, false }
 func (m *Model) fail(msg string) { m.msg, m.msgErr = msg, true }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if w, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = w.Width, w.Height
+		return m, nil
+	}
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
+		return m, nil
+	}
+	if m.helpPage {
+		switch k.String() {
+		case "?", "esc", "q", "f1":
+			m.helpPage = false
+		}
 		return m, nil
 	}
 	switch m.mode {
@@ -180,6 +193,8 @@ func (m *Model) updateList(k tea.KeyMsg) {
 		m.say("wrote " + p)
 	case "enter":
 		m.apply()
+	case "?":
+		m.helpPage = true
 	case "esc", "f1", "q", "Q", "ctrl+c":
 		m.Done = true
 	}
@@ -191,7 +206,6 @@ func (m *Model) remove() {
 		return
 	}
 	i := m.cursor - 1
-	m.removed = append(m.removed, m.mounts[i])
 	m.mounts = append(m.mounts[:i:i], m.mounts[i+1:]...)
 	if m.cursor > len(m.mounts) {
 		m.cursor = len(m.mounts)
@@ -346,97 +360,9 @@ func (m *Model) apply() {
 	m.Applied, m.Done = true, true
 }
 
-func (m *Model) View() string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "%sai-box menu%s  box %s\n", bold, reset, m.b.ID)
-	title := box.DisplayTitle(m.b.Title)
-	if title == "" {
-		title = "(no title yet)"
-	}
-	fmt.Fprintf(&sb, "title: %s   profile: ", title)
-	if m.profile != m.b.Profile {
-		fmt.Fprintf(&sb, "%s%s -> %s%s", red, m.b.Profile, m.profile, reset)
-	} else {
-		sb.WriteString(m.profile)
-	}
-	sb.WriteString("\n\nMounts\n")
-	m.row(&sb, 0, m.b.Primary, "", "primary")
-	orig := map[string]box.Mount{}
-	for _, x := range m.b.Mounts {
-		orig[x.Host] = x
-	}
-	for i, x := range m.mounts {
-		note := ""
-		if o, ok := orig[x.Host]; !ok {
-			note = "added"
-		} else if o.Mode != x.Mode {
-			note = "changed"
-		}
-		m.row(&sb, i+1, x, note, "")
-	}
-	for _, x := range m.removed {
-		if _, still := orig[x.Host]; still && !m.has(x.Host) {
-			fmt.Fprintf(&sb, "  %s- %s (removed)%s\n", red, x.Host, reset)
-		}
-	}
-	sb.WriteString("\n")
-	switch m.mode {
-	case modeAdd:
-		fmt.Fprintf(&sb, "Add mount (Tab completes, :rw for read-write): %s_\n", string(m.input))
-	case modeTitle:
-		fmt.Fprintf(&sb, "Title (empty clears): %s_\n", string(m.input))
-	case modeProfile:
-		sb.WriteString("Profile:\n")
-		for i, p := range m.env.Profiles {
-			cur := "  "
-			if i == m.profIdx {
-				cur = "> "
-			}
-			fmt.Fprintf(&sb, "%s%s\n", cur, p)
-		}
-	}
-	if m.msg != "" {
-		if m.msgErr {
-			fmt.Fprintf(&sb, "%s%s%s\n", red, m.msg, reset)
-		} else {
-			fmt.Fprintf(&sb, "%s\n", m.msg)
-		}
-	}
-	if m.Dirty() {
-		fmt.Fprintf(&sb, "%sRestarting loses packages installed in the box and files in /tmp.%s\n", red, reset)
-	}
-	fmt.Fprintf(&sb, "%s↑↓ select  A add  D remove  R read-only/read-write  P profile  N title  T transcript\n", dim)
-	fmt.Fprintf(&sb, "Enter apply and restart  Esc, F1, Q discard%s\n", reset)
-	return sb.String()
-}
-
-func (m *Model) has(host string) bool {
-	for _, x := range m.mounts {
-		if x.Host == host {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *Model) row(sb *strings.Builder, i int, x box.Mount, note, label string) {
-	cur := "  "
-	if m.mode == modeList && i == m.cursor {
-		cur = "> "
-	}
-	line := fmt.Sprintf("%s%s -> %s (%s)", cur, x.Host, x.Box, x.Mode)
-	if label != "" {
-		line += " " + dim + label + reset
-	}
-	if note != "" {
-		fmt.Fprintf(sb, "%s%s %s%s\n", red, line, note, reset)
-		return
-	}
-	fmt.Fprintln(sb, line)
-}
-
 // Run shows the menu on the terminal and returns the final model.
 func Run(in *os.File, out io.Writer, m *Model) error {
+	m.SetTheme(style.For(out))
 	_, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run()
 	return err
 }

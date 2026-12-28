@@ -4,12 +4,14 @@ package picker
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/muesli/termenv"
+
+	"github.com/johanrosenkilde/ai-box/internal/ui/style"
 )
 
 // ErrCancelled is returned when the user leaves the picker without choosing.
@@ -19,7 +21,8 @@ var ErrCancelled = errors.New("cancelled")
 type Item struct {
 	ID      string
 	Short   string // short ID
-	When    string // age or status
+	When    string // age, or the harness state of a running box
+	Running bool   // the box is running, and When is its state
 	Harness string
 	Repo    string // short form of the repo
 	RepoID  string // full repo ID, compared with Options.ThisRepo
@@ -33,8 +36,10 @@ type Options struct {
 	// ThisRepo is the ID of the current folder's repo. When it is set, Tab
 	// switches between the boxes of this repo and all boxes.
 	ThisRepo string
-	// Prompt is shown above the list.
+	// Prompt is the title of the screen, such as "Resume a box".
 	Prompt string
+	// Home is shortened to "~" in folders.
+	Home string
 }
 
 // View selects which boxes are listed.
@@ -46,8 +51,6 @@ const (
 	AllBoxes
 )
 
-const pageSize = 12
-
 // Model is the bubbletea model of the picker.
 type Model struct {
 	items  []Item
@@ -57,12 +60,16 @@ type Model struct {
 	cursor int
 	chosen *Item
 	done   bool
+
+	theme         *style.Theme
+	width, height int
+	top           int // index of the first visible item
 }
 
 // New makes a picker. It starts with the boxes of this repo when there are
 // any, and with all boxes otherwise.
 func New(items []Item, opts Options) *Model {
-	m := &Model{items: items, opts: opts, view: AllBoxes}
+	m := &Model{items: items, opts: opts, view: AllBoxes, theme: style.New(termenv.Ascii, true)}
 	if opts.ThisRepo != "" {
 		for _, it := range items {
 			if it.RepoID == opts.ThisRepo {
@@ -96,11 +103,18 @@ func (m *Model) Visible() []Item {
 	return out
 }
 
+// SetTheme sets the colours. A new model has no colours.
+func (m *Model) SetTheme(t *style.Theme) { m.theme = t }
+
 // Init implements tea.Model.
 func (m *Model) Init() tea.Cmd { return nil }
 
 // Update implements tea.Model.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if w, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = w.Width, w.Height
+		return m, nil
+	}
 	key, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return m, nil
@@ -144,52 +158,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View implements tea.Model.
-func (m *Model) View() string {
-	if m.done {
-		return ""
-	}
-	var sb strings.Builder
-	if m.opts.Prompt != "" {
-		sb.WriteString(m.opts.Prompt + "\n")
-	}
-	switch {
-	case m.opts.ThisRepo == "":
-		sb.WriteString("All boxes")
-	case m.view == ThisRepo:
-		sb.WriteString("This repo (Tab: all boxes)")
-	default:
-		sb.WriteString("All boxes (Tab: this repo)")
-	}
-	sb.WriteString("\n> " + m.query + "\n")
-	vis := m.Visible()
-	if len(vis) == 0 {
-		sb.WriteString("  no boxes\n")
-	}
-	start := 0
-	if m.cursor >= pageSize {
-		start = m.cursor - pageSize + 1
-	}
-	for i := start; i < len(vis) && i < start+pageSize; i++ {
-		it := vis[i]
-		mark := "  "
-		if i == m.cursor {
-			mark = "> "
-		}
-		fmt.Fprintf(&sb, "%s%s  %-4s %-8s %-24s %s", mark, it.Short, it.When, it.Harness, it.Repo, it.Title)
-		if it.Snippet != "" {
-			fmt.Fprintf(&sb, "  | %s", it.Snippet)
-		}
-		sb.WriteString("\n")
-	}
-	sb.WriteString("Enter: choose, Esc: cancel\n")
-	return sb.String()
-}
-
 // Run shows the picker on the terminal in and out, and returns the chosen
 // item.
 func Run(in *os.File, out io.Writer, items []Item, opts Options) (*Item, error) {
 	m := New(items, opts)
+	m.SetTheme(style.For(out))
+	if m.opts.Home == "" {
+		m.opts.Home, _ = os.UserHomeDir()
+	}
 	final, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {
 		return nil, err

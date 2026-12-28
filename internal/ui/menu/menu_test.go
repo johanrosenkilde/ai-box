@@ -156,7 +156,7 @@ func TestRemoveAndToggle(t *testing.T) {
 	if len(f.m.Mounts()) != 0 || f.m.Cursor() != 0 || !f.m.Dirty() {
 		t.Errorf("after remove: %v cursor %d", f.m.Mounts(), f.m.Cursor())
 	}
-	if v := f.m.View(); !strings.Contains(v, "(removed)") {
+	if v := f.m.View(); !strings.Contains(v, "removed") {
 		t.Errorf("view does not show the removal:\n%s", v)
 	}
 }
@@ -250,15 +250,17 @@ func TestEscInInputReturnsToTheList(t *testing.T) {
 	}
 }
 
-func TestViewShowsIDAndStagedChangesInRed(t *testing.T) {
+func TestViewShowsIDAndMarksStagedChanges(t *testing.T) {
 	f := newFixture(t)
 	v := f.m.View()
-	if !strings.Contains(v, f.m.b.ID) || strings.Contains(v, red) {
+	if !strings.Contains(v, f.m.b.ID[:8]) || strings.Contains(v, "staged —") || !strings.Contains(v, "No changes staged") {
 		t.Errorf("clean view:\n%s", v)
 	}
 	press(f.m, "down", "r")
 	v = f.m.View()
-	if !strings.Contains(v, red) || !strings.Contains(v, "changed") || !strings.Contains(v, "/tmp") {
-		t.Errorf("view with a change:\n%s", v)
+	for _, want := range []string{"~", "changed", "1 change staged", "/tmp"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view with a change lacks %q:\n%s", want, v)
+		}
 	}
 }

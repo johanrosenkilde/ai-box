@@ -1,0 +1,23 @@
+  ai-box menu                                                     box 6f1c2b0e
+  Refactor the parser
+  profile default   repo example/parser
+
+  MOUNTS
+      HOST               BOX PATH          ACCESS
+      ~/code/parser      /work/parser      rw      primary
+  ▸ ~ ~/code/shared-lib  /work/shared-lib  rw      changed
+      ~/notes            /work/notes       ro
+
+
+  1 change staged — Enter to apply and restart
+  ! Restarting loses packages installed in the box and files in /tmp.
+
+  Navigate  ↑ ↓  j k    select a mount
+  Mounts    A           add a mount
+            D           remove the selected mount
+            R           toggle read-only and read-write
+  Box       P           choose another profile
+            N           set or clear the title
+            T           write a transcript
+  Apply     Enter       apply staged changes and restart
+            Esc  F1  Q  discard staged changes and close

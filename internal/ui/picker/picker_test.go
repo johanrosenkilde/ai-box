@@ -95,7 +95,7 @@ func TestArrowsMoveAndEscCancels(t *testing.T) {
 
 func TestViewMentionsTheView(t *testing.T) {
 	m := New(items, Options{ThisRepo: "github.com/o/n"})
-	if v := m.View(); !strings.Contains(v, "This repo") || strings.Contains(v, "write docs") {
+	if v := m.View(); !strings.Contains(v, "this repo") || strings.Contains(v, "write docs") {
 		t.Fatalf("view:\n%s", v)
 	}
 }

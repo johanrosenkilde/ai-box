@@ -107,7 +107,7 @@ func pick(cmd *cobra.Command, rows []Row, thisRepo, prompt string) (*box.Box, er
 func rowItem(r Row, snippet string) picker.Item {
 	it := picker.Item{
 		ID: r.ID, Short: launch.ShortID(r.ID), When: rowWhen(r, timeNow()), Harness: r.Harness,
-		Folder: r.Primary.Host, Title: r.Title, Snippet: snippet,
+		Folder: r.Primary.Host, Title: r.Title, Snippet: snippet, Running: r.Running,
 	}
 	if r.Repo != nil {
 		it.Repo, it.RepoID = r.Repo.Short(), r.Repo.ID
