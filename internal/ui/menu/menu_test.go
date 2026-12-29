@@ -264,3 +264,34 @@ func TestViewShowsIDAndMarksStagedChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestStealthTranscriptNeedsAcceptedWarning(t *testing.T) {
+	f := newFixture(t)
+	f.m.b.Stealth = true
+	wrote := 0
+	f.m.env.Transcript = func() (string, error) { wrote++; return "/h/proj/transcript-x.md", nil }
+	f.m.env.TranscriptDest = func() string { return "/h/proj/transcript-x.md" }
+
+	press(f.m, "t")
+	v := f.m.View()
+	if wrote != 0 || !strings.Contains(v, "stealth box") || !strings.Contains(v, "/h/proj/transcript-x.md") || !strings.Contains(v, "trace") {
+		t.Fatalf("wrote %d, view:\n%s", wrote, v)
+	}
+	// Keys other than y don't accept it, and Esc leaves it.
+	press(f.m, "enter", "x", "esc")
+	if wrote != 0 || f.m.mode != modeList || f.m.Done {
+		t.Fatalf("wrote %d, mode %v, done %v", wrote, f.m.mode, f.m.Done)
+	}
+	press(f.m, "t", "y")
+	if msg, isErr := f.m.Message(); wrote != 1 || isErr || !strings.Contains(msg, "wrote /h/proj/transcript-x.md") {
+		t.Fatalf("wrote %d, message %q", wrote, msg)
+	}
+}
+
+func TestTranscriptOfAnOrdinaryBoxNeedsNoWarning(t *testing.T) {
+	f := newFixture(t)
+	press(f.m, "t")
+	if msg, _ := f.m.Message(); msg != "wrote /tmp/t.md" {
+		t.Errorf("message %q", msg)
+	}
+}

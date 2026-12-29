@@ -38,6 +38,9 @@ type Env struct {
 	SetTitle func(title string) error
 	// Transcript writes the transcript and returns the file's path.
 	Transcript func() (string, error)
+	// TranscriptDest is the file that Transcript will write in a stealth
+	// box, shown in the warning that the user has to accept first.
+	TranscriptDest func() string
 	// Apply stores the staged changes and restarts the box.
 	Apply func(Change) error
 }
@@ -49,6 +52,7 @@ const (
 	modeAdd
 	modeTitle
 	modeProfile
+	modeStealthWarn
 )
 
 // Model is the bubbletea model of the menu.
@@ -152,6 +156,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateInput(k)
 	case modeProfile:
 		m.updateProfile(k)
+	case modeStealthWarn:
+		m.updateStealthWarn(k)
 	default:
 		m.updateList(k)
 	}
@@ -185,18 +191,38 @@ func (m *Model) updateList(k tea.KeyMsg) {
 		if m.env.Transcript == nil {
 			return
 		}
-		p, err := m.env.Transcript()
-		if err != nil {
-			m.fail(err.Error())
+		if m.b.Stealth {
+			m.mode, m.msg = modeStealthWarn, ""
 			return
 		}
-		m.say("wrote " + p)
+		m.writeTranscript()
 	case "enter":
 		m.apply()
 	case "?":
 		m.helpPage = true
 	case "esc", "f1", "q", "Q", "ctrl+c":
 		m.Done = true
+	}
+}
+
+func (m *Model) writeTranscript() {
+	p, err := m.env.Transcript()
+	if err != nil {
+		m.fail(err.Error())
+		return
+	}
+	m.say("wrote " + p)
+}
+
+// updateStealthWarn handles the warning that comes before a transcript of a
+// stealth box. Only y accepts it.
+func (m *Model) updateStealthWarn(k tea.KeyMsg) {
+	switch k.String() {
+	case "y", "Y":
+		m.mode = modeList
+		m.writeTranscript()
+	case "esc", "f1", "q", "Q", "n", "N", "ctrl+c":
+		m.mode = modeList
 	}
 }
 

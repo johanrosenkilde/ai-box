@@ -8,6 +8,10 @@
 #   FAKE_STATUS_HOOKS   when 1, call ai-box-status like a real harness hook
 #   FAKE_WRITE          a path to try to create; the outcome ("wrote" or
 #                       "denied") goes to /run/ai-box/status/write-result
+#   FAKE_PROBE          when 1, request $FAKE_BASE_URL/probe with the key
+#                       from $FAKE_API_KEY and write the answer to
+#                       /run/ai-box/status/probe-result and the environment
+#                       to /run/ai-box/status/probe-env
 set -u
 dir=$HOME/.fake
 mkdir -p "$dir"
@@ -27,6 +31,11 @@ echo "$mode $session" >> "$dir/invocations"
 if [ -n "${FAKE_WRITE:-}" ]; then
 	if touch "$FAKE_WRITE" 2>/dev/null; then r=wrote; else r=denied; fi
 	echo "$r" > /run/ai-box/status/write-result
+fi
+if [ "${FAKE_PROBE:-0}" = 1 ]; then
+	wget -q -T 10 -O - --header "x-api-key: ${FAKE_API_KEY:-}" "$FAKE_BASE_URL/probe" > /run/ai-box/status/probe-result.tmp 2>&1 || echo "failed" >> /run/ai-box/status/probe-result.tmp
+	env > /run/ai-box/status/probe-env
+	mv /run/ai-box/status/probe-result.tmp /run/ai-box/status/probe-result
 fi
 if [ "${FAKE_BUSY:-0}" != 0 ]; then
 	[ "$hooks" = 1 ] && ai-box-status busy

@@ -1089,7 +1089,8 @@ written to the host, which leaves a trace, with the destination path. Only `y`
 accepts it, and Esc cancels. The menu process then copies the box's state out
 of the stealth volume with a short helper container (labelled with the data
 folder's scope, like the container of the volume copy) into a temporary folder
-in the run folder, reads the conversation through the adapter, writes the
+in the run folder (the launcher writes the image tag to `<run>/image` for
+this), reads the conversation through the adapter, writes the
 file itself and removes the copy. The file goes to the primary folder on the
 host, the folder that the box was started in. A blank stealth box has no
 primary folder on the host, so the file goes to the folder that the launcher

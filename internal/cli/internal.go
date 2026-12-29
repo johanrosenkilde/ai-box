@@ -152,7 +152,17 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 		},
 		Transcript: func() (string, error) {
 			if b.Stealth {
-				return "", fmt.Errorf("a stealth box leaves no conversation on the host to write")
+				// The box in memory is a snapshot; the title can have changed.
+				cur, err := full.Load(id)
+				if err != nil {
+					return "", err
+				}
+				dir, err := launch.StealthTranscriptDir(cur)
+				if err != nil {
+					return "", err
+				}
+				return launch.StealthTranscript(cmd.Context(), docker.NewExec(), p,
+					harness.HostInfo{UID: os.Getuid(), GID: os.Getgid()}, cur, dir)
 			}
 			a, err := harness.Get(b.Harness)
 			if err != nil {
@@ -175,6 +185,16 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 			}
 			abs, _ := filepath.Abs(name)
 			return abs, nil
+		},
+		TranscriptDest: func() string {
+			if !b.Stealth {
+				return ""
+			}
+			dest, err := launch.StealthTranscriptPath(b)
+			if err != nil {
+				return ""
+			}
+			return dest
 		},
 		Apply: func(c menu.Change) error {
 			if _, err := full.Update(id, func(b *box.Box) {

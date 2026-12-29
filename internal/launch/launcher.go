@@ -577,6 +577,9 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 	if err != nil {
 		return LaunchSpec{}, lc, err
 	}
+	if err := os.WriteFile(filepath.Join(runDir, ImageFile), []byte(res.Tag), 0o600); err != nil {
+		return LaunchSpec{}, lc, err
+	}
 	if ln.pol.Stealth {
 		// The conversation lives in the volume, so the host can't look for it.
 		lc.Resume = !ln.isNew && ln.active

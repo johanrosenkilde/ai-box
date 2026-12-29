@@ -239,3 +239,57 @@ func TestStealthAndBlankUseTheProxyAndStealthTokenIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestStealthTranscriptIsWrittenByTheHostFromTheVolume(t *testing.T) {
+	r := newRig(t, "")
+	dest := t.TempDir()
+	r.l.Cwd = dest
+	var written string
+	var werr error
+	r.fake.RunFunc = func(ctx context.Context, s docker.RunSpec, io docker.IO) (int, error) {
+		script := s.Args[len(s.Args)-1]
+		if isHelper(s.Args) {
+			if strings.Contains(script, "cp -a /vol/state/. /host/") {
+				var src string
+				for _, a := range s.Args {
+					if rest, ok := strings.CutPrefix(a, "type=bind,source="); ok {
+						src = strings.SplitN(rest, ",", 2)[0]
+					}
+				}
+				b := stealthBox(t, r)
+				os.MkdirAll(filepath.Join(src, ".fake"), 0o755)
+				os.WriteFile(filepath.Join(src, ".fake", b.SessionID+".jsonl"), []byte(`{"role":"user","text":"secret words"}`+"\n"), 0o644)
+				if !strings.Contains(strings.Join(s.Args, " "), "label ai-box.data="+r.l.Scope()) && !strings.Contains(strings.Join(s.Args, " "), "ai-box.data="+r.l.Scope()) {
+					t.Errorf("the helper has no scope label: %v", s.Args)
+				}
+			}
+			return 0, nil
+		}
+		b := stealthBox(t, r)
+		written, werr = StealthTranscript(ctx, r.fake, r.p, r.l.Host, b, dest)
+		return 0, nil
+	}
+	if _, err := r.l.New(context.Background(), NewRequest{Stealth: true, Blank: true, Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if werr != nil {
+		t.Fatal(werr)
+	}
+	data, err := os.ReadFile(written)
+	if err != nil || !strings.Contains(string(data), "secret words") || filepath.Dir(written) != dest {
+		t.Fatalf("%s: %v\n%s", written, err, data)
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.p.RunDir("*"), "transcript-*")); len(left) != 0 {
+		t.Errorf("temporary copies left: %v", left)
+	}
+}
+
+// StealthBox loads the single stealth box of the rig from the stealth store.
+func stealthBox(t *testing.T, r *rig) *box.Box {
+	t.Helper()
+	all, err := StealthStore(r.p).List()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("stealth boxes = %v, %v", all, err)
+	}
+	return all[0]
+}

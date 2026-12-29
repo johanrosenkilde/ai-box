@@ -276,6 +276,17 @@ func (m *Model) panel(w int) []string {
 		return []string{"",
 			indent + t.Accent.Render("Title ▸ ") + string(m.input) + "_",
 			indent + t.Muted.Render("An empty title clears it · Enter saves · Esc cancels")}
+	case modeStealthWarn:
+		dest := ""
+		if m.env.TranscriptDest != nil {
+			dest = m.env.TranscriptDest()
+		}
+		return []string{"",
+			indent + t.Warn.Render("! This is a stealth box. A transcript leaves a trace on the host."),
+			indent + "The conversation will be written to this file, and stays there",
+			indent + "after the box ends:",
+			indent + "  " + t.Strong.Render(style.TruncateLeft(dest, max(10, w-margins-2))),
+			indent + t.Muted.Render("y writes the transcript · Esc cancels")}
 	case modeProfile:
 		out := []string{"", indent + t.Accent.Render("Profile")}
 		for i, p := range m.env.Profiles {
