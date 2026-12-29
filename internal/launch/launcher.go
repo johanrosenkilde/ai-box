@@ -68,6 +68,13 @@ type Launcher struct {
 	// Clock is the time source of the update checks. The default is time.Now.
 	Clock func() time.Time
 
+	// ProxyListen is the address of the credential proxies. The default is
+	// 127.0.0.1:0.
+	ProxyListen string
+	// ProxyHost is the name under which a container reaches the host. The
+	// default is host.docker.internal.
+	ProxyHost string
+
 	// NewFrontend makes the frontend that runs the containers of a box. When
 	// nil, docker runs in the launcher's own terminal.
 	NewFrontend func(boxID string) Frontend
@@ -127,6 +134,12 @@ type launch struct {
 	// active is set once the conversation of a stealth box has started, so
 	// that a restart resumes it.
 	active bool
+	// creds are the credential proxies of this launch, by credential name.
+	creds map[string]*credState
+	// noKeyWarned holds the credentials that the launch warned about.
+	noKeyWarned map[string]bool
+	// host is the name under which containers reach the host.
+	host string
 }
 
 // boxes is the store that holds the full box of a launch.
@@ -227,9 +240,7 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 		}
 		l.infof("blank box: the working folder is %s", created.Primary.Host)
 	}
-	host := l.Host
-	host.APIKey = l.apiKey(prof, secrets)
-	if err := adapter.InitState(l.Store.StateDir(id), created, host); err != nil {
+	if err := adapter.InitState(l.Store.StateDir(id), created, l.Host); err != nil {
 		return 0, fmt.Errorf("preparing %s state: %w", adapter.Name(), err)
 	}
 	return l.run(ctx, ln)
@@ -404,21 +415,6 @@ func (l *Launcher) resolveSecrets(ctx context.Context, prof *config.Resolved) (m
 	return out, nil
 }
 
-// apiKey is the Anthropic key that the box will see, when there is one.
-func (l *Launcher) apiKey(prof *config.Resolved, secrets map[string]string) string {
-	const name = "ANTHROPIC_API_KEY"
-	if e, ok := prof.Env[name]; ok {
-		if e.Literal != nil {
-			return *e.Literal
-		}
-		return secrets[name]
-	}
-	if forwarded(prof.Forward, name) {
-		return l.HostEnv[name]
-	}
-	return ""
-}
-
 // materialize creates the host folders of the plan and writes the generated
 // files. Optional generated mounts without a value are dropped.
 func (l *Launcher) materialize(ctx context.Context, plan []mount.Mount) ([]mount.Mount, error) {
@@ -510,6 +506,7 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 		return 0, err
 	}
 	defer os.RemoveAll(runDir)
+	defer ln.closeCredentials()
 
 	fe := l.frontend(b.ID)
 	closed := false
@@ -595,7 +592,10 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 			lc.Resume, lc.SessionID = true, s.ID
 		}
 	}
-	lc.Host.APIKey = l.apiKey(ln.prof, ln.secrets)
+	if err := l.startCredentials(ctx, ln); err != nil {
+		return LaunchSpec{}, lc, err
+	}
+	lc.BoxKeys = ln.boxKeys()
 	l.RefreshRepo(ctx, b)
 	if err := ln.adapter.PrepareLaunch(lc); err != nil {
 		return LaunchSpec{}, lc, fmt.Errorf("preparing the harness state: %w", err)
@@ -627,6 +627,9 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 	}
 
 	adapterEnv := ln.adapter.Env(lc)
+	for k, v := range ln.credentialEnv() {
+		adapterEnv[k] = v
+	}
 	for k, v := range ln.contrib.Env {
 		adapterEnv[k] = v
 	}

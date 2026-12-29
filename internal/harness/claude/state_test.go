@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/credproxy"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 )
@@ -44,8 +45,7 @@ func TestInitState(t *testing.T) {
 		Primary: box.Mount{Host: "/Users/test/code/x", Box: "/work/x", Mode: "rw"},
 		Mounts:  []box.Mount{{Host: "/Users/test/code/lib", Box: "/work/lib", Mode: "ro"}},
 	}
-	key := "sk-test-0123456789abcdefghijklmnop"
-	err := (&Adapter{}).InitState(state, b, harness.HostInfo{Home: home, APIKey: key})
+	err := (&Adapter{}).InitState(state, b, harness.HostInfo{Home: home})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,12 +81,8 @@ func TestInitState(t *testing.T) {
 	if _, ok := projects["/Users/test/other"]; ok || len(projects) != 3 {
 		t.Errorf("host projects leaked: %v", projects)
 	}
-	resp := cfg["customApiKeyResponses"].(map[string]any)
-	if !reflect.DeepEqual(resp["approved"], []any{key[len(key)-20:]}) {
-		t.Errorf("approved = %v", resp["approved"])
-	}
-	if strings.Contains(readFile(t, filepath.Join(state, ".claude.json")), key) {
-		t.Errorf("the full key was written")
+	if _, ok := cfg["customApiKeyResponses"]; ok {
+		t.Errorf("InitState approved a key")
 	}
 }
 
@@ -115,6 +111,10 @@ func TestInitStateWithoutHostFile(t *testing.T) {
 
 func TestApproveKeyIsIdempotent(t *testing.T) {
 	cfg := map[string]any{}
+	approveKey(cfg, "")
+	if len(cfg) != 0 {
+		t.Fatalf("cfg = %v", cfg)
+	}
 	approveKey(cfg, "short-key")
 	approveKey(cfg, "short-key")
 	resp := cfg["customApiKeyResponses"].(map[string]any)
@@ -216,3 +216,32 @@ func TestAdapterRefusesAHostHomeOutsideTheTempFolder(t *testing.T) {
 		t.Errorf("Check = %v", err)
 	}
 }
+
+func TestPrepareLaunchApprovesTheTokenAndDropsOldOnes(t *testing.T) {
+	state := t.TempDir()
+	old, _ := credproxy.NewToken()
+	tok, _ := credproxy.NewToken()
+	start := `{"customApiKeyResponses":{"approved":["theusersown1234567890",` + strconvQuote(old[len(old)-20:]) + `],"rejected":["x"]}}`
+	os.WriteFile(filepath.Join(state, ".claude.json"), []byte(start), 0o600)
+	b := &box.Box{Primary: box.Mount{Host: "/h/x", Box: "/work/x", Mode: "rw"}}
+	lc := harness.LaunchContext{Box: b, StateDir: state, BoxKeys: map[string]string{KeyEnv: tok}}
+	for i := 0; i < 2; i++ {
+		if err := (&Adapter{}).PrepareLaunch(lc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := readJSON(t, filepath.Join(state, ".claude.json"))
+	resp := cfg["customApiKeyResponses"].(map[string]any)
+	want := []any{"theusersown1234567890", tok[len(tok)-20:]}
+	if !reflect.DeepEqual(resp["approved"], want) {
+		t.Errorf("approved = %v, want %v", resp["approved"], want)
+	}
+	if !reflect.DeepEqual(resp["rejected"], []any{"x"}) {
+		t.Errorf("rejected = %v", resp["rejected"])
+	}
+	if strings.Contains(readFile(t, filepath.Join(state, ".claude.json")), tok) {
+		t.Errorf("the full token was written")
+	}
+}
+
+func strconvQuote(s string) string { return `"` + s + `"` }

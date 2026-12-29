@@ -23,9 +23,44 @@ type HostInfo struct {
 	Home     string // the host user's home folder
 	UID, GID int
 	Platform string // for example "darwin/arm64"
-	// APIKey is the Anthropic API key that the box will use, when there is
-	// one. It is used to pre-approve the key and is never stored in full.
-	APIKey string
+}
+
+// RouteMode is how a harness is pointed at the credential proxy.
+type RouteMode int
+
+const (
+	// RouteBaseURL sets two environment variables: the proxy's address and
+	// the token in place of the key.
+	RouteBaseURL RouteMode = iota
+	// RouteIntercept resolves the provider's hostname to the proxy and
+	// trusts a per-box CA. It is designed (docs/design.md section 4.5) and
+	// not implemented.
+	RouteIntercept
+)
+
+// Route says how a harness is pointed at the proxy.
+type Route struct {
+	Mode RouteMode
+	// BaseURLEnv and KeyEnv are the variables of base-URL mode.
+	BaseURLEnv string
+	KeyEnv     string
+	// Hostname is the provider's hostname in intercept mode.
+	Hostname string
+}
+
+// Credential is a secret that a harness needs to reach its model provider.
+// The launcher keeps the value and serves a proxy that adds it to requests.
+type Credential struct {
+	// Name is the host variable and the profile entry that hold the key.
+	Name string
+	// Upstream is the provider's base URL. When UpstreamEnv is set and the
+	// host environment has that variable, its value replaces Upstream.
+	Upstream    string
+	UpstreamEnv string
+	// Header carries the key: "x-api-key", or "Authorization", which gets
+	// the value "Bearer <key>".
+	Header string
+	Route  Route
 }
 
 // Check returns an error when the test guard is active and the home folder is
@@ -56,6 +91,9 @@ type LaunchContext struct {
 	// Resume is true when a session exists and should be continued.
 	Resume bool
 	Host   HostInfo
+	// BoxKeys holds the placeholder that the box gets for each credential,
+	// by Credential.Name. A credential without a key has no entry.
+	BoxKeys map[string]string
 }
 
 // BoxHookDir is where the generated files of a Contribution appear in the
@@ -115,6 +153,9 @@ type Adapter interface {
 	// Launch
 	Command(lc LaunchContext) []string
 	Env(lc LaunchContext) map[string]string
+	// Credentials lists the secrets that the harness needs to reach its
+	// model provider. The launcher serves them through a proxy.
+	Credentials() []Credential
 
 	// StatusHooks adds what the harness needs to call ai-box-status when it
 	// starts and stops working.

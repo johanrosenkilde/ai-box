@@ -84,6 +84,20 @@ func (*Adapter) Command(lc harness.LaunchContext) []string {
 	return argv
 }
 
+// FakeKeyEnv is the credential variable of the fake harness. Its upstream
+// comes from FAKE_BASE_URL in the host environment, so tests can point the
+// proxy at a local server.
+const FakeKeyEnv = "FAKE_API_KEY"
+
+// Credentials declares a key only when the host sets it, which no test does
+// by accident.
+func (*Adapter) Credentials() []harness.Credential {
+	return []harness.Credential{{
+		Name: FakeKeyEnv, Upstream: "https://fake.invalid", UpstreamEnv: "FAKE_UPSTREAM", Header: "x-api-key",
+		Route: harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "FAKE_BASE_URL", KeyEnv: FakeKeyEnv},
+	}}
+}
+
 func (*Adapter) Env(lc harness.LaunchContext) map[string]string {
 	env := map[string]string{}
 	if lc.Policy.Stealth {

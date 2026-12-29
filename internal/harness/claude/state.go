@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
+	"github.com/johanrosenkilde/ai-box/internal/credproxy"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 )
@@ -40,8 +41,8 @@ func EncodePath(p string) string {
 
 // InitState creates the private .claude folder and .claude.json of a new box.
 // The .claude.json is a copy of the host's file in which the /work folders
-// are trusted (see trustMounts), the MCP settings of the host project folders are copied to
-// their box paths, and the API key, when there is one, is approved.
+// are trusted (see trustMounts) and the MCP settings of the host project
+// folders are copied to their box paths.
 func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) error {
 	if err := host.Check(); err != nil {
 		return err
@@ -69,9 +70,6 @@ func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) er
 	delete(cfg, "projects")
 	trustMounts(cfg, b, hostProjects)
 
-	if host.APIKey != "" {
-		approveKey(cfg, host.APIKey)
-	}
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -114,8 +112,9 @@ func trustMounts(cfg map[string]any, b *box.Box, hostProjects map[string]any) {
 }
 
 // PrepareLaunch trusts the box paths of the current mounts in the box's
-// .claude.json. It runs at every container start, so that mounts added in
-// the F1 menu are trusted after the restart.
+// .claude.json and approves the box's proxy token as the API key. It runs at
+// every container start, so that mounts added in the F1 menu are trusted
+// after the restart.
 func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
 	path := filepath.Join(lc.StateDir, ".claude.json")
 	cfg := map[string]any{}
@@ -129,6 +128,7 @@ func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
 		return err
 	}
 	trustMounts(cfg, lc.Box, nil)
+	approveKey(cfg, lc.BoxKeys[KeyEnv])
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -136,8 +136,10 @@ func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
 	return os.WriteFile(path, out, 0o600)
 }
 
-// approveKey records the key's last 20 characters as approved, which is how
-// Claude Code remembers the answer to "use this API key?".
+// approveKey records the last 20 characters of the box's proxy token as
+// approved, which is how Claude Code remembers the answer to "use this API
+// key?". Approved entries of earlier ai-box tokens are removed. An empty key
+// only removes them.
 func approveKey(cfg map[string]any, key string) {
 	suffix := key
 	if len(suffix) > 20 {
@@ -145,16 +147,27 @@ func approveKey(cfg map[string]any, key string) {
 	}
 	resp, _ := cfg["customApiKeyResponses"].(map[string]any)
 	if resp == nil {
-		resp = map[string]any{"rejected": []any{}}
-	}
-	approved, _ := resp["approved"].([]any)
-	for _, a := range approved {
-		if a == suffix {
-			cfg["customApiKeyResponses"] = resp
+		if suffix == "" {
 			return
 		}
+		resp = map[string]any{"rejected": []any{}}
 	}
-	resp["approved"] = append(approved, suffix)
+	approved := []any{}
+	have := false
+	old, _ := resp["approved"].([]any)
+	for _, a := range old {
+		s, _ := a.(string)
+		if s == suffix && suffix != "" {
+			have = true
+		} else if credproxy.IsTokenSuffix(s) {
+			continue
+		}
+		approved = append(approved, a)
+	}
+	if !have && suffix != "" {
+		approved = append(approved, suffix)
+	}
+	resp["approved"] = approved
 	cfg["customApiKeyResponses"] = resp
 }
 

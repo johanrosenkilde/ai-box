@@ -107,6 +107,18 @@ func (*Adapter) Command(lc harness.LaunchContext) []string {
 	return argv
 }
 
+// KeyEnv is the variable that holds the Anthropic API key.
+const KeyEnv = "ANTHROPIC_API_KEY"
+
+// Credentials is the Anthropic API key. The harness sends it in x-api-key and
+// reads the base URL from ANTHROPIC_BASE_URL.
+func (*Adapter) Credentials() []harness.Credential {
+	return []harness.Credential{{
+		Name: KeyEnv, Upstream: "https://api.anthropic.com", UpstreamEnv: "ANTHROPIC_BASE_URL", Header: "x-api-key",
+		Route: harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "ANTHROPIC_BASE_URL", KeyEnv: KeyEnv},
+	}}
+}
+
 // Env turns off telemetry and error reporting in stealth boxes.
 func (*Adapter) Env(lc harness.LaunchContext) map[string]string {
 	env := map[string]string{}

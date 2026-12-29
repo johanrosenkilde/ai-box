@@ -55,9 +55,7 @@ func (l *Launcher) newStealth(ctx context.Context, prof *config.Resolved, adapte
 	}
 	pol := policy.Policy{Blank: b.Blank, Stealth: true}
 	ln := &launch{b: created, prof: prof, adapter: adapter, pol: pol, secrets: secrets, isNew: true, store: shadow}
-	host := l.Host
-	host.APIKey = l.apiKey(prof, secrets)
-	if err := adapter.InitState(shadow.StateDir(id), created, host); err != nil {
+	if err := adapter.InitState(shadow.StateDir(id), created, l.Host); err != nil {
 		return 0, fmt.Errorf("preparing %s state: %w", adapter.Name(), err)
 	}
 	if b.Blank {
