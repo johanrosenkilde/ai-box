@@ -1,0 +1,21 @@
+# --last resumes the newest stopped box of the current folder's repo.
+cd proj
+! ai-box resume --last
+stderr 'no stopped box for the repo proj'
+
+ai-box new --plain --title mine
+ai-box ls --repo .
+stdout 'mine'
+ai-box ls --repo other
+! stdout 'mine'
+
+ai-box resume --last
+stderr 'harness exited normally'
+grep -count=2 'fake-harness' $WORK/docker.log
+
+# --last takes no box.
+! ai-box resume --last nonsense
+stderr 'takes no box'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"

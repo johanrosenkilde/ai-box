@@ -1,0 +1,5 @@
+user	First example prompt for the simple fixture
+tool	Bash: echo example
+assistant	First example reply.
+user	Second example prompt here
+assistant	Second example reply.

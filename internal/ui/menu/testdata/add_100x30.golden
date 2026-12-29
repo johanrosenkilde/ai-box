@@ -1,0 +1,15 @@
+  ai-box menu                                                                         box 6f1c2b0e
+  Refactor the parser
+  profile default   repo example/parser
+
+  MOUNTS
+      HOST               BOX PATH          ACCESS
+      ~/code/parser      /work/parser      rw      primary
+      ~/code/shared-lib  /work/shared-lib  ro
+      ~/notes            /work/notes       ro
+
+  Add mount ▸ /home/u/da_
+  Tab completes · end with :rw for read-write · Enter adds · Esc cancels
+
+
+  No changes staged

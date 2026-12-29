@@ -1,0 +1,9 @@
+  Resume a box
+  Scope  this repo: example/parser · 2 boxes   Tab: all boxes (4)
+  Filter ▸ type to filter_
+
+    WHEN      ID        TITLE                          REPO            FOLDER              HARNESS
+    ● busy    6f1c2b0e  Refactor the parser            example/parser  ~/code/parser       claude
+  ▸ 2h        a93d41c7  A very long title that has t…  example/parser  ~/code/parser-fork  claude
+
+  ↑ ↓ move  ·  Enter choose  ·  Tab scope  ·  Esc cancel

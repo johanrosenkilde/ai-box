@@ -1,0 +1,23 @@
+  [1;38;5;24mai-box menu[0m                                                                         [38;5;59mbox 6f1c2b0e[0m
+  [1mRefactor the parser[0m
+  [38;5;59mprofile [0mdefault[38;5;59m   repo [0mexample/parser
+
+  [38;5;59mMOUNTS[0m
+  [38;5;59m    HOST               BOX PATH          ACCESS[0m
+    [38;5;59m [0m ~/code/parser      /work/parser      rw      [38;5;59mprimary[0m
+  [1;38;5;17;48;5;189m▸ ~ ~/code/shared-lib  /work/shared-lib  rw      changed                                        [0m
+    [38;5;130m− ~/notes            /work/notes       ro      removed[0m
+
+  [1;38;5;94m! something went wrong[0m
+  [1;38;5;24m2 changes staged — Enter to apply and restart[0m
+  [1;38;5;94m! Restarting loses packages installed in the box and files in /tmp.[0m
+
+  [38;5;59mNavigate[0m  [1;38;5;24m↑ ↓  j k  [0m  select a mount
+  [38;5;59mMounts  [0m  [1;38;5;24mA         [0m  add a mount
+  [38;5;59m        [0m  [1;38;5;24mD         [0m  remove the selected mount
+  [38;5;59m        [0m  [1;38;5;24mR         [0m  toggle read-only and read-write
+  [38;5;59mBox     [0m  [1;38;5;24mP         [0m  choose another profile
+  [38;5;59m        [0m  [1;38;5;24mN         [0m  set or clear the title
+  [38;5;59m        [0m  [1;38;5;24mT         [0m  write a transcript
+  [38;5;59mApply   [0m  [1;38;5;24mEnter     [0m  apply staged changes and restart
+  [38;5;59m        [0m  [1;38;5;24mEsc  F1  Q[0m  discard staged changes and close

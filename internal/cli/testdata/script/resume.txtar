@@ -1,0 +1,28 @@
+cd proj
+ai-box new --plain --title hello
+! stderr 'error:'
+
+# The title finds the box again, and the session is started with --resume or
+# --session-id depending on whether the harness wrote a conversation.
+ai-box resume hello
+stderr 'harness exited normally'
+grep -count=2 'fake-harness","--session-id"' $WORK/docker.log
+
+! ai-box resume nosuchbox
+stderr 'no box matches'
+
+# A resume uses the box's folder wherever it is run from.
+cd ..
+ai-box resume hello
+grep -count=3 '"--workdir","/work/proj"' $WORK/docker.log
+
+# With no box for the current repo, resume says so and doesn't open a picker.
+mkdir ../empty
+cd ../empty
+! ai-box resume
+stderr 'No boxes to resume for empty\.'
+! ai-box resume --all --last
+stderr 'error'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"

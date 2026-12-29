@@ -1,0 +1,10 @@
+  Boxes
+  Scope  all boxes · 2 boxes   Tab: this repo (0)
+  Filter ▸ type to filter_
+
+    WHEN      ID        TITLE           REPO
+  ▸ ● idle    0b5e8f2d  Fix the layout  example/site
+      ↳ matched text from the session
+    3d        c27e90ab  Write the docs  example/site
+
+  ↑ ↓ move  ·  Enter choose  ·  Tab scope  ·  Esc cancel

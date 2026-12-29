@@ -1,0 +1,5 @@
+user	Example prompt for the custom title fixture
+tool	Read: /work/proj/example.txt
+assistant	Example reply.
+user	Another example prompt follows now
+assistant	Another example reply.

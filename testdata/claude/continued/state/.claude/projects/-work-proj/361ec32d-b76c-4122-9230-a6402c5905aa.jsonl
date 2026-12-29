@@ -1,0 +1,5 @@
+{"type": "mode", "mode": "normal", "sessionId": "361ec32d-b76c-4122-9230-a6402c5905aa"}
+{"type": "attachment", "attachment": {"type": "hook_success"}, "isSidechain": false, "timestamp": "2026-01-15T09:02:27.000Z"}
+{"type": "user", "uuid": "c8948ad7-839b-42e3-82b2-311dc4af162c", "parentUuid": null, "isSidechain": false, "sessionId": "361ec32d-b76c-4122-9230-a6402c5905aa", "cwd": "/work/proj", "timestamp": "2026-01-15T09:02:34.000Z", "message": {"role": "user", "content": "Early example prompt in the old transcript"}}
+{"type": "assistant", "uuid": "2425cf59-4bf5-4bcc-9016-38143bc8c021", "parentUuid": "c8948ad7-839b-42e3-82b2-311dc4af162c", "isSidechain": false, "sessionId": "361ec32d-b76c-4122-9230-a6402c5905aa", "cwd": "/work/proj", "timestamp": "2026-01-15T09:02:41.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Early example reply."}]}}
+{"type": "continued-in", "continuedInSessionId": "3421652d-8ba3-4c51-bbad-9e49c1defad1", "sessionId": "361ec32d-b76c-4122-9230-a6402c5905aa"}

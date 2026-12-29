@@ -17,8 +17,9 @@ reshaped or should change this list on purpose.
 1. **ai-box owns its sessions.** Each box is identified by its UUID and
    nothing else. A folder is a property of a box, never a key: one folder can
    have many boxes over time, several running at once, and a blank box has no
-   folder from the user at all. The harness on the host doesn't need to see or find
-   box sessions.
+   folder from the user at all. The same goes for the box's repo, which groups
+   the boxes of one project across its checkouts. The harness on the host
+   doesn't need to see or find box sessions.
 2. **The core doesn't depend on any harness.** Everything harness-specific
    lives in an adapter behind one well-specified interface (section 6).
    Supporting a new harness means writing a new adapter, and nothing in the
@@ -30,8 +31,11 @@ reshaped or should change this list on purpose.
    adapter through a harness-agnostic function.
 4. **One data folder with a documented layout.** A person or another program
    can look in the data folder and find all boxes over time, when each was
-   last active, its primary folder and its harness. Searching session content
-   goes through `ai-box search`, which works in a terminal or headless.
+   last active, its primary folder, its repo and its harness. Each running box also has
+   a harness-agnostic status file that says whether the harness is busy, so a
+   program can list running boxes and their status without knowing any
+   harness (section 3.4). Searching session content goes through
+   `ai-box search`, which works in a terminal or headless.
 5. **The host is exposed only on purpose.** Environment variables are
    forwarded only when they're listed. Host folders are mounted only when the
    user or a profile asks for them. Blank and stealth boxes tighten this
@@ -72,6 +76,9 @@ reshaped or should change this list on purpose.
 - The **primary folder** is the host folder the box was started in. It's a
   property of the box. ai-box never uses a folder path to identify a box or
   to locate its data.
+- The **repo** is a property of the box that groups boxes of one project
+  across checkouts. It comes from the primary folder's git remote
+  (section 3.5). Like the primary folder, it is an index and never a key.
 - The **title** is a property of the box. It comes from the harness (for
   example Claude Code's generated title) unless the user sets one. Boxes have
   no labels.
@@ -88,6 +95,7 @@ cmd/ai-box-import/     one-off importer from claude-box (section 14)
 internal/paths/        data, config, cache and run folders; AI_BOX_* overrides
 internal/box/          Box type, box.json schema, Store (create, load, save,
                        list, lock, running state)
+internal/repo/         repo detection and URL normalisation (section 3.5)
 internal/config/       config.toml parsing, profile resolution
 internal/secret/       SecretSource interface and built-in kinds
 internal/github/       TokenProvider interface, gh-based provider,
@@ -105,6 +113,7 @@ internal/image/        embedded Dockerfiles, tags, builds, version checks
 internal/launch/       builds a LaunchSpec and runs the box (restart loop)
 internal/tmux/         tmux config generation and session start
 internal/ui/menu/      F1 menu (bubbletea)
+internal/ui/style/     colours and text helpers shared by the menu and the picker
 internal/ui/picker/    box picker used by resume, search and transcribe
 internal/ui/lineedit/  line editor with path completion
 internal/search/       search across boxes
@@ -140,7 +149,9 @@ The overrides exist mainly so that tests can run against temporary folders.
   boxes/<id>/
     box.json                properties (section 3.2)
     lock                    held with flock by the launcher while running
+    update.lock             held briefly by writers of box.json (section 11)
     running.json            present while running (section 3.3)
+    status/status.json      harness status for other programs (section 3.4)
     state/                  harness state, owned by the adapter
     work/                   the working folder of a blank box
 <cache>/
@@ -158,6 +169,7 @@ Docker never creates one as root.
 
 Another program can list all boxes by reading `boxes/*/box.json`. A box is
 running when its `lock` is held, and `running.json` gives the details.
+`status/status.json` says whether its harness is busy.
 
 ### 3.2 `box.json`
 
@@ -173,25 +185,28 @@ running when its `lock` is held, and `running.json` gives the details.
   "title_source": "harness",
   "blank": false,
   "primary": { "host": "/Users/johan/code/x", "box": "/work/x", "mode": "rw" },
+  "repo": { "id": "github.com/johanrosenkilde/x", "source": "remote" },
   "mounts": [
     { "host": "/Users/johan/code/lib", "box": "/work/lib", "mode": "ro" }
   ],
   "harness_args": [],
-  "session_id": "52d0b044-c94d-4651-815a-e562eb5af79f",
+  "session_id": "2177d471-b1d7-457f-8cd9-bcb7654d1642",
   "imported_from": null
 }
 ```
 
 - `primary` is always set. For a blank box, `primary.host` is the box's own
   `work/` folder.
+- `repo` is set for every box except a blank one, where it is absent
+  (section 3.5). `source` is `remote`, `root` or `folder`.
 - `mounts` holds the user's extra mounts (`-m` and F1 changes). Profile mounts
   are not stored here; they are resolved from the profile at every launch.
 - `title_source` is `harness` or `user`. A user title is never overwritten by
   the harness title.
 - `session_id` is informational. The adapter's session discovery is the
   source of truth.
-- `last_active_at` is updated at start, at exit, and every minute while the
-  box runs.
+- `last_active_at` is updated at start, at exit, and at every change of the
+  harness status (section 3.4).
 - Secrets are never written to `box.json`.
 
 `internal/box` is the only package that reads or writes `box.json`. Writes go
@@ -208,6 +223,96 @@ crashed launcher never makes a box look running.
 
 At start, ai-box removes containers labelled `ai-box.box=<id>` whose box lock
 isn't held. Those are left over from a crash.
+
+### 3.4 Harness status
+
+`boxes/<id>/status/status.json` tells other programs what the harness is
+doing, in a form that doesn't depend on the harness:
+
+```json
+{
+  "state": "busy",
+  "since": "2026-12-27T11:42:13Z",
+  "checked": "2026-12-27T11:42:58Z",
+  "session": "2177d471-b1d7-457f-8cd9-bcb7654d1642"
+}
+```
+
+- `state` is `busy` while the harness works on a turn, `idle` while it waits
+  for the user, and `stopped` when the box isn't running.
+- `since` is when `state` last changed.
+- `checked` is when the launcher last confirmed the status. It works as a
+  heartbeat.
+- `session` is the harness session ID.
+
+The file lives in its own folder because writers replace it with a
+temporary file and a rename, and a rename onto a file that is bind-mounted
+by itself fails. The folder is mounted read-write in the container at
+`/run/ai-box/status/`.
+
+Three writers keep the file up to date:
+
+1. **Hooks in the container** switch `state` as events happen. The adapter
+   contributes them to the launch (section 6.1). They call
+   `ai-box-status busy|idle`, a small script that every harness layer copies
+   in from the embedded assets. It writes the file with the schema above.
+2. **The launcher** runs a poll every five seconds for as long as the box
+   runs, with or without tmux. Each poll reads the adapter's `Status()`, which
+   comes from the harness's own status file, and corrects a transition that
+   the hooks missed. For example, interrupting Claude Code with Esc may not
+   fire its `Stop` hook. Each poll also sets `checked` to the current time.
+   When `state` changes, the launcher sets `last_active_at` in `box.json`.
+3. **The launcher at exit** writes `stopped`.
+
+Readers follow one rule: when `checked` is more than 30 seconds old, the box
+isn't running, whatever `state` says. This covers a launcher that crashed or
+a machine that went to sleep. `ai-box ls --json` combines the lock and the
+status file: a box whose lock is free, or whose `checked` is stale, is
+reported as `stopped`; otherwise ai-box reports `state`. Any ai-box command
+that finds a status other than `stopped` for a box whose lock is free
+rewrites the file to `stopped`, so stale files don't linger.
+
+A running stealth box has a minimal entry so that other programs can see it
+and its status: `boxes/<id>/box.json` holds only `schema`, `id`, `created_at`
+(the start time), `harness` and `stealth: true`, and `status/status.json`
+follows the same schema and heartbeat rules as for other boxes. The entry has
+no primary folder, title, mounts or session. The launcher removes the whole
+`boxes/<id>/` folder when the box exits, however it exits. The sweep removes
+the folder of a stealth box whose lock is free, which covers a crashed
+launcher. `ai-box ls` shows running stealth boxes and never lists stopped
+ones.
+
+### 3.5 Repo
+
+The repo of a box groups the boxes of one project, whichever checkout folder
+they were started in. It is stored in `box.json` as `{ "id": ..., "source": ...}`
+and found on the host from the primary folder:
+
+1. When the primary folder is inside a git work tree, the repo is the URL of
+   the `origin` remote, or of the first remote listed when there is no
+   `origin`. The URL is normalised to `host/path`: the scheme, the user and
+   password, the port, a trailing slash and a trailing `.git` are removed, and
+   the host is lower-cased. Nested groups are kept, so
+   `git@gitlab.com:group/sub/name.git` becomes `gitlab.com/group/sub/name`.
+   `https://github.com/owner/name`, `git@github.com:owner/name.git` and
+   `ssh://git@github.com/owner/name/` all give `github.com/owner/name`. There
+   is no code for a specific host. `source` is `remote`.
+2. A git repo without remotes gets the name of its top-level folder, so a
+   box started in a subfolder still counts as that repo. `source` is `root`.
+3. A folder outside git gets its own name. `source` is `folder`. Two
+   unrelated folders with the same name share a repo under this fallback,
+   which is acceptable because the repo is a grouping.
+
+A blank box has no repo, and extra `-m` mounts don't affect it.
+
+The short form shown by `ls` and the picker is the last two path components
+of a remote (`owner/name`) and the whole id otherwise. A filter matches the
+full id or the short form.
+
+The launcher detects the repo at launch, at resume, at each F1 restart and
+when the box exits, because the repo and its remote are often created during
+a session. `ai-box move` detects it again for the new primary folder. When the
+primary folder no longer exists, the stored repo is kept.
 
 ## 4. Configuration
 
@@ -281,6 +386,9 @@ Unknown keys in other profiles make only those profiles invalid, and
 config file.
 
 The profile comes from `-p`, then `AI_BOX_PROFILE`, then `default_profile`.
+When the config has no profile called `default`, ai-box uses a built-in
+`default` profile with `harness = "claude"`, so a first launch works without
+a config file.
 A resumed box uses the profile recorded in `box.json` unless `-p` is given.
 A profile change must keep the harness of the box.
 
@@ -334,8 +442,10 @@ The container user has the host's UID and GID, home `/home/user` and
 passwordless sudo. The entrypoint creates it at container start
 (section 8.1). `host.docker.internal` reaches the host.
 
-Values in env are visible through `docker inspect`. Secrets that a tool can
-read from a file are better delivered as mounts.
+Env values reach `docker run` through the Docker client's process
+environment: the argv contains only `-e KEY`, so secrets never appear in the
+argv or in `ps`. Values are still visible through `docker inspect`. Secrets
+that a tool can read from a file are better delivered as mounts.
 
 ### 4.4 GitHub credentials
 
@@ -359,15 +469,95 @@ type TokenProvider interface {
 The first provider runs `gh auth token` on the host, and is skipped when the
 profile sets `GITHUB_TOKEN` itself. The launcher asks the provider for a token
 at every start, resume and F1 restart. The token is written to
-`<cache>/run/<id>/github-token`, mounted read-only, and exposed two ways:
+`<cache>/run/<id>/github/token`, mounted read-only, and exposed two ways:
 
 - `GITHUB_TOKEN` in the environment, for the `gh` CLI.
 - A git credential helper, configured for `https://github.com` only, that
-  reads the file at each use.
+  reads the file at each use. The configuration is a generated gitconfig that
+  `GIT_CONFIG_GLOBAL` points to. The token file and the gitconfig are in one
+  folder, mounted read-only at `/run/ai-box/github/`, so that a provider can
+  replace the file while the box runs.
 
 Because git reads the file rather than the environment, a later provider can
 broker short-lived, repo-scoped tokens and refresh the file while the box
 runs. Such a provider can use `Repos` to scope its tokens.
+
+### 4.5 Model credentials and the proxy
+
+The harness must reach its model provider, but the real API key must not enter
+the container, where the model's shell could read and send it away. The
+launcher therefore keeps the key and runs an HTTP reverse proxy for the box.
+The container only gets a placeholder and the proxy's address.
+
+**Where the key comes from.** Each adapter declares the credentials it needs
+(section 6.1). For Claude Code that is `ANTHROPIC_API_KEY`. The launcher looks
+for the value in this order: an entry of that name in the profile's `env`
+(any secret source of section 4.2, or a literal), then the host environment of
+the shell that runs `ai-box`. The default case needs no config file and no
+plaintext on disk. The host environment is read for the declared names only,
+so `forward_env` isn't needed for them. A host variable that the adapter names
+as the upstream override (Claude Code: `ANTHROPIC_BASE_URL`) replaces the
+default upstream URL, and in that case the proxy forwards there.
+
+**The proxy.** While a box runs, the launcher serves the proxy on the host,
+bound to `127.0.0.1` on a random port. Binding to loopback is no security
+boundary, because containers reach the host's loopback through
+`host.docker.internal`. The protection is a random token per box:
+
+- The container gets the token in place of the key, in the variable that the
+  adapter names, and the base URL `http://host.docker.internal:<port>` in the
+  adapter's base-URL variable. Whatever the profile or the host environment
+  sets for these two variables is replaced.
+- The proxy rejects every request that doesn't present the token, in
+  `x-api-key` or as `Authorization: Bearer`, with status 401. The comparison
+  takes constant time.
+- It removes both headers, adds the real key in the header that the adapter
+  declares (`x-api-key`, or `Authorization: Bearer <key>`), and forwards the
+  request over HTTPS to the adapter's upstream. Responses are streamed back
+  without buffering, so server-sent events arrive as they are produced.
+- The proxy lives as long as the launcher, across F1 restarts. The token is
+  generated when a box first needs it and stored in the box's data folder as
+  `proxy-token` (mode 0600; a stealth box keeps it in its cache folder, where
+  it is removed with the box). The harness sees the same key on every resume
+  and restart. Storing it is safe, because the token works only through the
+  proxy of that box's running launcher. Imported boxes get one at their first
+  launch. Neither the key nor the token is logged or put in an error message.
+
+A model that can run commands in the box can still use the proxy while the
+box runs and so spend the key's credit, but it can't read the key, and the
+token is useless once the launcher exits.
+
+**Launch message.** The launcher prints the credential in use, for example
+`credential: ANTHROPIC_API_KEY from the host environment (sk-ant-…abcd), via proxy`.
+When no key is found it prints a warning and says that the harness will ask
+for a login. Blank and stealth boxes use the proxy in the same way.
+
+**How the harness is pointed at the proxy.** An adapter's `Route` selects one
+of two modes. Only the first is implemented.
+
+1. *Base-URL mode.* The adapter names an environment variable for the base URL
+   and one for the key. The launcher sets them to the proxy address and the
+   token. This works for every harness that has a base-URL setting.
+2. *Intercept mode (design only).* For a harness that can't override the base
+   URL, the container resolves the provider's hostname to the proxy with
+   `--add-host <hostname>:host-gateway`. The proxy listens on port 443 for the
+   box and terminates TLS with a certificate for that hostname, signed by a
+   per-box CA that the launcher creates. Only the CA certificate, never its
+   key, is written to the run folder and mounted into the container: as an
+   additional trust anchor in the system store (an entrypoint step that runs
+   `update-ca-certificates`) and through `NODE_EXTRA_CA_CERTS` and
+   `SSL_CERT_FILE`. The costs are real: the launcher intercepts TLS (the
+   token still keeps outsiders away, but anything in the container that
+   trusts the CA sees traffic to that hostname as valid), the trust store of
+   the image is modified and different runtimes (Node, Python, Go, curl) read
+   different variables, a harness that pins the provider's certificate fails,
+   and a privileged port or a per-box address is needed for 443. The code has
+   a TODO at the place where this mode plugs in, and the launcher refuses an
+   adapter that asks for it.
+
+Claude Code asks "Do you want to use this API key?" when `ANTHROPIC_API_KEY`
+is set. `PrepareLaunch` approves the placeholder in the box's `.claude.json`
+on every launch, resume and F1 restart (section 6.2).
 
 ## 5. Prompt composition
 
@@ -410,13 +600,19 @@ type Adapter interface {
     LatestVersion(ctx context.Context) (string, error)  // e.g. npm view
 
     // State
-    InitState(stateDir string, host HostInfo) error     // once, at box creation
+    InitState(stateDir string, b *box.Box, host HostInfo) error // once, at box creation
+    PrepareLaunch(lc LaunchContext) error                       // before every container start
     Mounts(ctx LaunchContext) ([]mount.Mount, error)    // state and shared config
     PromptPath() string                                 // in-box path of the prompt
 
     // Launch
     Command(ctx LaunchContext) []string                 // argv, incl. resume args
     Env(ctx LaunchContext) map[string]string
+    Credentials() []Credential                          // model credentials (section 4.5)
+
+    // StatusHooks adds what the harness needs to call ai-box-status on its
+    // events: extra argv, env and generated files for the run folder.
+    StatusHooks(ctx LaunchContext) (Contribution, error)
 
     // Sessions
     Session(stateDir string) (Session, bool, error)     // the box's conversation
@@ -430,12 +626,45 @@ type Adapter interface {
 }
 
 type LaunchContext struct {
-    Box      *box.Box
-    StateDir string
-    RunDir   string
-    Policy   policy.Policy
-    Resume   bool          // a session exists and should be continued
-    Host     HostInfo      // home, UID/GID, platform
+    Box       *box.Box
+    StateDir  string
+    RunDir    string
+    Policy    policy.Policy
+    SessionID string        // session to start or resume; fresh UUID for a new box
+    Resume    bool          // a session exists and should be continued
+    Host      HostInfo
+    // BoxKeys holds the placeholder values that the box gets for each
+    // credential, by Credential.Name. Absent when no key was found.
+    BoxKeys   map[string]string
+}
+
+type HostInfo struct {
+    Home     string
+    UID, GID int
+    Platform string        // for example "darwin/arm64"
+}
+
+// Credential is a secret that the harness needs to reach its model provider.
+// The launcher keeps the value and serves a proxy (section 4.5).
+type Credential struct {
+    Name        string // host variable and profile entry, "ANTHROPIC_API_KEY"
+    Upstream    string // "https://api.anthropic.com"
+    UpstreamEnv string // host variable that replaces Upstream, may be empty
+    Header      string // "x-api-key", or "Authorization" for "Bearer <key>"
+    Route       Route
+}
+
+type Route struct {
+    Mode       RouteMode // RouteBaseURL or RouteIntercept
+    BaseURLEnv string    // base-URL mode: variable for the proxy address
+    KeyEnv     string    // base-URL mode: variable for the placeholder
+    Hostname   string    // intercept mode: the provider's hostname
+}
+
+type Contribution struct {
+    Args  []string          // added to the harness argv
+    Env   map[string]string
+    Files map[string][]byte // written to the run folder, mounted read-only
 }
 
 type Session struct {
@@ -456,7 +685,9 @@ type Status struct {
 ```
 
 The core never parses a harness file. Everything it needs from a session goes
-through `Session`, `Title`, `Messages` or `Status`. The harness writes its
+through `Session`, `Title`, `Messages` or `Status`. The status file in
+section 3.4 is written by ai-box, not by the harness, so it has one format for
+every harness. The harness writes its
 files in its own format, and when that format changes, only these functions
 need fixing.
 
@@ -470,9 +701,23 @@ prompt asset, and a contract test with fixtures (section 15.3).
   auto-updater off, `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`.
 - **State**: `state/` holds a private `.claude/` folder and a private
   `.claude.json`. `InitState` creates `.claude.json` from the host's file,
-  with the `/work/...` folders trusted, per-project MCP settings copied from
-  the host project to the box path, and the API key approved when one is set.
-  The copy is kept with the box.
+  with `/work` and the box path of every mount trusted, per-project MCP
+  settings copied from
+  the host project to the box path. The copy is kept with the box. Every mounted folder is trusted, because the
+  mounts decide what the box can reach and that replaces Claude Code's own
+  trust prompts. `PrepareLaunch` runs before every container start (launch,
+  resume and F1 restart) and sets the trust again for `/work` and the box
+  path of every current mount, so mounts added in the F1 menu are trusted.
+  It also approves the box's proxy token (`LaunchContext.BoxKeys`) in
+  `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
+  want to use this API key?". Claude Code records the last 20 characters of a
+  key (`slice(-20)` in `cli.js` of release 2.0.30; newer releases are native
+  binaries that have the same setting names). The token ends in a fixed
+  marker, and approved entries with that marker that don't belong to the
+  current token are removed.
+- **Credential**: `ANTHROPIC_API_KEY`, upstream `https://api.anthropic.com`
+  (replaced by the host's `ANTHROPIC_BASE_URL` when set), header `x-api-key`,
+  base-URL mode with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
   read-write, `.claude.json` at `/home/user/.claude.json` read-write. Shared
   config from the host is mounted read-only on top of the private folder:
@@ -484,12 +729,10 @@ prompt asset, and a contract test with fixtures (section 15.3).
   `todos/`, `file-history/` and daemon files, goes into the private folder.
   This gives per-box prompt history and per-box memory.
 - **Command**: `claude --dangerously-skip-permissions`. A new box adds
-  `--session-id <uuid>` with a fresh UUID, so ai-box knows the harness session
-  ID from the start. This UUID is separate from the box ID. A resume adds
-  `--resume <id>`. Then come `harness_args`. The `--session-id` flag must be
-  checked against the current Claude Code CLI. If it doesn't exist, the
-  adapter reads the session ID from Claude Code's
-  `.claude/sessions/<pid>.json` status file while the box runs.
+  `--session-id <SessionID>`, where `SessionID` is a fresh UUID from the
+  launcher, so ai-box knows the harness session ID from the start. This UUID
+  is separate from the box ID. A resume adds `--resume <SessionID>`. Then
+  come `harness_args`.
 - **Session**: the transcript under
   `.claude/projects/<encoded primary box path>/<id>.jsonl`, with its
   `<id>/` sidecar folder (subagents, tool results). When a transcript has a
@@ -497,11 +740,20 @@ prompt asset, and a contract test with fixtures (section 15.3).
   the recorded ID is missing, the newest transcript in the projects folder is
   used.
 - **Title**: the last `custom-title`, else the last `ai-title`, else the
-  first user prompt longer than a few words.
+  first typed user prompt longer than a few words. Injected user records
+  (`!` shell commands and their output, slash command tags, system reminders,
+  records with `isMeta`) are neither titles nor messages. A box that has only
+  `!` commands has no title yet.
 - **Messages**: `user` and `assistant` records. Tool calls become one line
   with the tool name and a short hint (command, path, URL). Thinking, tool
   output, attachments and injected context are left out.
 - **Status**: Claude Code's own `<pid>.json` in `.claude/sessions/`.
+- **Status hooks**: the host `settings.json` is mounted read-only, so the hooks
+  come from a generated settings file in the run folder, passed with
+  `--settings`. `UserPromptSubmit` runs `ai-box-status busy`; `Stop` and
+  `SessionStart` run `ai-box-status idle`. Claude Code runs these hooks in
+  addition to the hooks of the user's `settings.json` (checked by an
+  integration test).
 - **Relocate**: moves the transcript and its sidecar folder from
   `projects/<encoded oldBox>/` to `projects/<encoded newBox>/`, and the
   memory folder with them. It refuses when the target already holds a
@@ -514,9 +766,11 @@ prompt asset, and a contract test with fixtures (section 15.3).
   top, as for Claude Code.
 - **Command**: `pi`, with `--session <id>` on resume. `ANTHROPIC_MODEL`
   becomes `--model` unless `harness_args` contain `--model` or `--provider`.
-  An embedded pi extension writes the status file (`pid`, `sessionId`,
+  An embedded pi extension writes pi's own status file (`pid`, `sessionId`,
   `status`, `name`, `firstPrompt`, `statusUpdatedAt`) for `Status` and
   `Title`.
+- **Status hooks**: the same extension also calls `ai-box-status` when its
+  status changes between busy and idle.
 - **Title**: pi's session name, else the first prompt.
 - **Relocate**: moves the session file to the folder pi uses for the new
   box path.
@@ -533,7 +787,8 @@ state are treated.
 **Box paths.** The primary folder is mounted at `/work/<folder name>`. Extra
 mounts go next to it at `/work/<name>`, so a relative path like `../lib` means
 the same inside and outside the box. When a name clashes, parent path
-components are prepended until it is unique. Mounting the same host path twice
+components are prepended with dashes until it is unique, so `~/a/x` and
+`~/b/x` become `/work/x` and `/work/b-x`. Mounting the same host path twice
 or a missing path is an error. A blank box's primary folder is at
 `/work/blank`.
 
@@ -541,14 +796,22 @@ or a missing path is an error. A blank box's primary folder is at
 
 - `--blank` replaces the primary folder with the box's own `work/` folder. A
   profile mount with a `file` source reads from the host, so the launch fails
-  with an error that mentions the profile and the mount target.
-- `--stealth` mounts the primary folder read-only, writes no `box.json`, and
+  with an error that mentions the profile and the mount target. This check
+  comes before the check that the file exists.
+- `--stealth` mounts the primary folder read-only, records nothing about the
+  box once it has exited (while it runs, only the minimal entry of
+  section 3.4 exists), and
   gives no GitHub token unless the profile sets `GITHUB_TOKEN`. Harness state,
   and the working folder of a blank stealth box, live in a Docker volume
   `ai-box-stealth-<id>` labelled `ai-box.box=<id>`, `ai-box.stealth=1` and
-  `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart continues the same conversation.
+  `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart
+  continues the same conversation: the launcher resumes it when the harness
+  has done any work, which the status file shows.
   A profile mount with mode `rw` writes to the host, so the launch fails with
-  an error. The launcher removes the container and the volume when the box
+  an error, also before the existence check. `mount.Plan` rewrites the
+  adapter's state mounts into subpaths of the stealth volume (Docker's
+  `volume-subpath` mount option), and the launcher creates and fills the
+  volume before the first run. The launcher removes the container and the volume when the box
   exits, however it exits, and the box can't be resumed. Telemetry and error
   reporting are turned off through the adapter's `Env`.
 
@@ -568,13 +831,26 @@ host folders, so the checks don't apply to them.
 | **Blank** | Empty working folder under `boxes/<id>/work`, kept and resumable. A profile `file` mount is an error. | Empty working folder in the stealth volume. Only harness config and explicit mounts reach the host. Nothing recorded. |
 
 Stealth needs a box ID for the container and volume names, but the box is
-never stored. At startup, ai-box removes stealth containers and stealth
+never stored beyond its minimal running entry. The full box, with its
+mounts and title, and the initial harness state live in
+`<cache>/stealth/<id>/` while the box runs, so the status bar and the F1
+menu work. The launcher copies the state into the volume with a short
+container that runs as root, and at an F1 restart it copies the files at the
+top of the state (such as Claude Code's `.claude.json`) back out, lets the
+adapter's `PrepareLaunch` change them and copies them in again. The
+conversation stays in the volume. The F1 menu can write a transcript after a
+warning has been accepted (section 11). The launcher takes the box
+lock before it creates the entry, so the sweep doesn't remove a new entry. At startup, ai-box removes stealth containers and stealth
 volumes whose launcher is gone, for example after a crash or reboot.
+Containers and volumes also have the label `ai-box.data=<hash of the data
+folder>`, and the sweeps only look at objects with their own data folder's
+hash, so a second data folder (a test, say) never removes another's boxes.
 
 A stealth box still leaves these traces on the host: Docker's disk while the
 box runs, the stealth volume after a crash until the next ai-box start, the
 shell history of the launch command, the terminal scrollback, whatever is
 written through explicit `:rw` mounts, and whatever the agent sends out.
+
 In code, the policy is a value passed to the mount builder, the adapter and
 the launcher:
 
@@ -653,7 +929,10 @@ version and when ai-box last checked for a new one. At launch:
   `ai-box internal update <harness>` process. That process checks the latest
   version, builds the new harness layer, and records it in `images.json` only
   if the build succeeds. The next launch uses it. Output goes to
-  `<cache>/update.log`.
+  `<cache>/update.log`. It builds the profile layers of the harness's
+  profiles with a `custom_dockerfile` too, and holds `<cache>/update.lock`, so
+  only one update runs. After a failed update, `images.json` records the time
+  as `attempted`, and the next launch starts another one after six hours.
 - `--update` checks and builds in the foreground before launching.
 - When offline, ai-box uses the recorded version and warns once.
 
@@ -662,16 +941,20 @@ version and when ai-box last checked for a new one. At launch:
 ```
 ai-box [new] [-p PROFILE] [-m PATH[:rw]]... [--blank] [--stealth]
              [--title TITLE] [--plain] [--update] [-- HARNESS ARGS...]
-ai-box resume [-p PROFILE] [--plain] [--last] [BOX]
-ai-box ls [-a] [--here] [--json]
+ai-box resume [-p PROFILE] [--plain] [--last | --all] [BOX]
+ai-box ls [-a] [--repo NAME] [--folder PATH] [--json]
 ai-box show [--json] BOX
 ai-box shell BOX [-- CMD...]
-ai-box search [--here] [--harness H] [--since DUR] [--json] QUERY
+ai-box search [--repo NAME] [--folder PATH] [--harness H] [--since DUR] [--json] QUERY
 ai-box transcribe [-o FILE] [BOX]
 ai-box move [--keep-old] BOX PATH
 ai-box profiles
-ai-box rm BOX...
+ai-box rm [-y] BOX...
 ```
+
+The hidden `ai-box internal` commands are run by ai-box itself: `status`,
+`menu` and `harnesses`, which lists the adapters that the binary has
+registered.
 
 - Flags follow POSIX and GNU conventions through cobra. A word that isn't a
   known subcommand or a flag is a usage error. Everything after `--` goes to
@@ -679,13 +962,35 @@ ai-box rm BOX...
 - Bare `ai-box` means `ai-box new`.
 - `BOX` is an ID prefix of at least four characters or an exact title. When
   it's ambiguous or missing and a terminal is attached, the picker opens.
-- `resume` without `BOX` opens the picker with boxes whose primary folder is
-  the current folder; Tab switches to all boxes. `--last` resumes the most
-  recently active box of the current folder without asking. A resume uses the
-  box's recorded mounts, wherever it is run from.
-- `ls` lists boxes, newest activity first: short ID, age or `running`,
-  harness, profile, primary folder and title. By default it shows the last 50
-  boxes; `-a` shows all. `--json` prints one JSON object per line.
+- `resume` without `BOX` opens the picker on the boxes of the current
+  folder's repo (section 3.5), across all checkout folders. Tab switches
+  between this repo and all boxes. When the repo has no boxes, `resume` prints
+  `No boxes to resume for <repo>.` to stderr and exits with an error, using
+  the folder's name when the folder has no repo. `--all` opens the picker on
+  all boxes directly. `--last` resumes the most recently active stopped box of
+  the current repo without asking, and fails when there is none. A resume uses
+  the box's recorded mounts, wherever it is run from. Resuming a box from
+  another repo than the current one isn't the normal pathway: `resume` is
+  built around the current repo, and Tab, `--all` and `resume BOX` exist for
+  the rare exception.
+- `--repo NAME` limits `ls`, `search` and the picker to the repo `NAME` (its
+  full id or its short form), and `--folder PATH` to boxes whose primary
+  folder is `PATH`. Both always take a value. `.` stands for the current
+  folder's repo in `--repo .` and for the current folder in `--folder .`.
+- `ls` prints the same output whether or not stdout is a terminal, and shows
+  all boxes unless a filter is given. `search` with `--json` or without a
+  terminal also searches all boxes unless a filter is given. The interactive
+  picker (`resume`, and `search` in a terminal) is the only place with a
+  default filter: it starts with the current repo's boxes, and `--repo` and
+  `--folder` narrow it instead.
+- `ls` lists boxes (and running stealth boxes), newest activity first: short ID, age or the harness
+  status (`busy`, `idle`), harness, profile, repo (short form), primary folder
+  and title. By default it shows the last 50 boxes; `-a` shows all. `--json`
+  prints one JSON object per line, with the box properties (including `repo`)
+  plus `running` and `state` as defined in section 3.4.
+- `show` prints all properties of one box, with its repo, mounts and status.
+  `--json` prints the same as `ls --json` does for that box.
+- `rm` and `show` take the same `BOX` references as `resume`.
 - `shell` runs `bash -l` or `CMD` in the running container of the box.
 - `search` matches case-insensitively against the messages of every box,
   through the adapters. With a terminal, it opens the picker with matching
@@ -700,12 +1005,14 @@ ai-box rm BOX...
   harness finds its session on the next resume. With `--keep-old`, the old
   folder stays as an extra `:rw` mount; without it, the old folder is no
   longer mounted. With a terminal and no `--keep-old`, ai-box asks which to
-  do. A box that is running can't be moved. `move` refuses a blank box.
+  do. A box that is running can't be moved. `move` refuses a blank box. It
+  detects the repo again for the new folder.
 - `profiles` prints one line per profile: its name, a marker for the default
   profile, its parent, and the env variable names, mount targets and other
   keys it sets, never values. An invalid profile is shown with its error.
-- `rm` deletes stopped boxes, including their state and work folder, after
-  confirmation.
+- `rm` deletes stopped boxes, including their state and work folder. When
+  stdin is a terminal it asks `[y/N]` first. Without a terminal it refuses
+  unless `--yes` (`-y`) is given, which also skips the question in a terminal.
 
 Messages go to stderr with the prefix `ai-box:`, `warn:` or `error:`.
 ai-box's own errors exit with code 2. Otherwise ai-box exits with the
@@ -718,12 +1025,14 @@ harness's exit code.
 2. For a resume: load the box, take the lock, check the mounts (section 12).
    For a new box: create the box with the lock held. Stealth boxes skip the
    store.
+   Detect the box's repo (section 3.5) in both cases.
 3. Resolve secrets and the GitHub token. Write the run folder.
 4. Make sure the images exist (section 8).
 5. Build the `LaunchSpec`: image, mounts, env, command, labels, run args. The
    spec is a plain value, so tests can compare it with a golden file.
 6. Run the container in tmux (section 11) or directly with `--plain`.
-7. On exit: inspect the container, remove it, update `box.json`, print the
+7. On exit: inspect the container, remove it, detect the repo again, update
+   `box.json`, print the
    exit report, remove the run folder, release the lock.
 
 The container is started without `--rm`, so ai-box can inspect it after exit.
@@ -733,17 +1042,32 @@ Its labels are `ai-box.box`, `ai-box.harness` and `ai-box.stealth`.
 
 When stdin and stdout are terminals, tmux 3.2 or later is installed and
 `--plain` isn't given, the container runs in a private tmux server
-(`tmux -L ai-box-<id>`) with a generated config. The config doesn't depend on
-the user's tmux config, and it works inside an outer tmux. F1 is the only key
-binding. Mouse scrolling, a large scrollback, OSC 52 copying, Shift+Enter and
-Ctrl+Enter work. When the harness exits with an error, its last screen is
-printed after tmux closes.
+(`tmux -L ai-box-<id>`) with a generated config. Without a usable tmux, ai-box
+warns and runs plain. The config doesn't depend on the user's tmux config, and
+it works inside an outer tmux. F1 is the only key binding, bound both as F1
+and as the sequence `ESC [ P` that Ghostty sends for it. The config empties
+the prefix table and keeps tmux's default mouse and copy-mode bindings. Mouse
+scrolling, a large scrollback, OSC 52 copying, Shift+Enter and Ctrl+Enter work.
 
-The status bar shows the title, the primary folder's name, the profile and
-`F1 Menu`. It refreshes every five seconds by running
-`ai-box internal status <id>`, which also copies the harness title into
-`box.json` when `title_source` is `harness`. The terminal window title is the
-box title.
+When the box ends, ai-box removes the server's socket. At startup it removes
+the `ai-box-*` sockets in tmux's socket folder that no server listens on.
+
+The pane runs a small script that sources the container's environment from a
+private file in the run folder, runs `docker run`, records the exit code and
+signals the launcher. The pane stays after the container exits
+(`remain-on-exit`), so a restart replaces the container in the same pane and
+the user's terminal doesn't flicker. When the harness exits with an error, the
+script saves the pane's last screen, and the launcher prints it after tmux
+closes.
+
+The status bar shows the title (at most 40 characters, or the short box ID
+when there is none), the primary folder's name, the profile, the
+harness state and `F1 Menu`. It refreshes every five seconds by running
+`ai-box internal status <id>`, which reads `box.json` and the status file and
+prints the line. The launcher's poll (section 3.4) copies the harness title
+into `box.json` when `title_source` is `harness`. The terminal window title is
+the box title, cut the same way, from `ai-box internal status --title <id>`.
+The F1 menu cuts the title at 40 characters too. `box.json` stores it whole.
 
 F1 opens `ai-box internal menu <id>` in a tmux popup:
 
@@ -755,15 +1079,48 @@ F1 opens `ai-box internal menu <id>` in a tmux popup:
 | R | Toggle read-only and read-write. The primary folder is always read-write, except in stealth. |
 | P | Choose another profile with the same harness. |
 | N | Set or clear the title. Applies at once. |
-| T | Write a transcript (section 9). |
+| T | Write a transcript (section 9). In a stealth box, a warning box comes first and `y` accepts it. |
 | Enter | Apply staged changes and restart. |
+| ? | Show all keys when the popup is too small for the key help. |
 | Esc, F1, Q | Discard staged changes. |
 
-The menu shows the box ID and staged changes in red. Enter checks the changes
-again, writes them to `box.json` and a `restart` request file in the run
-folder, then stops the container. The launcher sees the request, builds a new
-spec, and starts a new container that resumes the same conversation. Packages
-installed in the container and files in `/tmp` are lost, and the menu says so.
+In a stealth box, T first shows a warning that the conversation will be
+written to the host, which leaves a trace, with the destination path. Only `y`
+accepts it, and Esc cancels. The menu process then copies the box's state out
+of the stealth volume with a short helper container (labelled with the data
+folder's scope, like the container of the volume copy) into a temporary folder
+in the run folder (the launcher writes the image tag to `<run>/image` for
+this), reads the conversation through the adapter, writes the
+file itself and removes the copy. The file goes to the primary folder on the
+host, the folder that the box was started in. A blank stealth box has no
+primary folder on the host, so the file goes to the folder that the launcher
+was started in.
+
+The menu has a header with the box title, short ID, profile and repo. Below
+it come the mounts as a table (host path, box path, access and a note) and the
+key help as a table of group, key and action. A staged change has a symbol and
+a word as well as a colour: `+ added`, `~ changed` and `− removed`. A line near
+the bottom summarises the staged changes, and errors appear on their own
+message line with a `!` prefix. A popup that is too small shows a short key
+help, and `?` opens the full one. The colours are adaptive and readable on
+light and dark backgrounds, and `NO_COLOR` turns them off. The background is
+read from `COLORFGBG` and assumed dark otherwise, because a terminal query can
+stall in a popup. The picker uses the same colours. It lists the age or the
+harness state, short ID, title, repo, folder and harness as aligned columns,
+cuts long values with an ellipsis, and drops the rightmost columns on narrow
+terminals. Enter with nothing staged
+closes the menu. Otherwise it checks the changes again, writes them to
+`box.json` and a `restart` request file in the run folder, then stops the
+container with `docker stop`. The launcher sees the request, reloads
+`box.json`, resolves the profile again when it changed, detects the repo again
+(`Launcher.RefreshRepo`), builds a new spec and starts a new container. The
+new container resumes the same conversation, because the launcher finds the
+box's session through the adapter, as on a resume. Packages installed in the
+container and files in `/tmp` are lost, and the menu says so.
+
+The launcher and the menu both change `box.json` while a box runs. Both use
+`Store.Update`, which loads the box, applies a function and saves it under a
+file lock, so that neither overwrites the other's change.
 
 ## 12. Missing mounts on resume
 
@@ -804,26 +1161,42 @@ delete it. When a blank box starts, it prints the folder's path.
 
 `cmd/ai-box-import` is a separate program for a one-time migration. It uses
 `internal/box` and the Claude adapter to create boxes, and the core of ai-box
-has no knowledge of claude-box.
+has no knowledge of claude-box. The code is in `internal/importer`.
 
 ```
-ai-box-import --history FILE --projects DIR [--map NAME=HOSTPATH]... [--dry-run]
+ai-box-import [--history FILE] [--projects DIR] [--map NAME=HOSTPATH]... [--dry-run]
 ```
 
-- Each history entry with a session ID becomes a box. Its primary folder is
-  the entry's `cwd`, its `-m` arguments become mounts, `-p` becomes its
-  profile, and its timestamp sets `created_at` and `last_active_at`.
-- The transcript is found by session ID in `DIR/*/<id>.jsonl`. The transcript
-  and its sidecar folder are copied into the box's state folder under the
-  encoded box path the Claude adapter uses.
-- A transcript with no history entry needs `--map <folder name>=<host path>`,
-  where the folder name is the one in `-work-<name>`. Without a mapping, the
-  transcript is listed and skipped. The tool never creates a box without a
-  host path.
-- `imported_from` records the source (`claude-box`, the old box ID and the
-  source file).
-- The tool is idempotent: a session that was imported before is skipped.
-  `--dry-run` prints what would happen.
+`--history` defaults to `~/.local/share/claude-box/history.json` and
+`--projects` to `~/.claude/projects`. Boxes are written to ai-box's normal
+data folder, so the `AI_BOX_*` overrides apply. The sources are only read.
+
+- History entries that share a session ID become one box. The newest entry
+  gives the primary folder (`cwd`), the `-m PATH[:rw]` mounts (relative paths
+  resolve against `cwd`) and the `-p` or `--profile` profile. The oldest entry
+  sets `created_at` and the newest entry, or the last transcript record when
+  it is later, sets `last_active_at`. Flags that ai-box doesn't have (`-w`,
+  `-n`, `--label`, `--plain`, `--stealth` and so on) are dropped with a note.
+  Entries of other programs (`pi-box`) and entries without a session are
+  skipped with a note.
+- The transcript is found by session ID in `DIR/*/<id>.jsonl`. The transcript,
+  its sidecar folder and the `memory/` folder next to it are copied into the
+  box's state folder under the encoded box path the Claude adapter uses
+  (`/work/<name>`, named as in a normal launch). The title comes from the
+  adapter. The repo is detected from the primary folder (section 3.5); when
+  the folder is gone the repo is its name, and the box still imports, so that
+  resume asks for a replacement folder.
+- A transcript with no history entry in a `-work-<name>` folder needs
+  `--map <name>=<absolute host path>`. Without a mapping it is listed as
+  refused. The tool never creates a box without a host path. Folders named
+  after host paths (such as `-Users-...`) hold host Claude sessions and are
+  skipped.
+- `imported_from` in box.json records `source` (`claude-box`), `session`,
+  `old_id` (the newest history entry's ID) and `file` (the source
+  transcript). A session that a box already records is skipped, so a second
+  run imports nothing.
+- `--dry-run` prints one line per session (action, session, host path, title,
+  notes) and a summary, and writes nothing. A real run prints the same.
 
 claude-box had no blank boxes, so there is nothing of that kind to import.
 
@@ -854,6 +1227,86 @@ type Runner interface {
 The exec implementation calls the binary in `AI_BOX_DOCKER` (default
 `docker`). Tests use a fake `Runner` in Go, or a fake `docker` binary for
 end-to-end CLI tests. The test layers are described in `docs/plan.md`.
+
+### 15.1 Keeping tests away from real boxes
+
+Development and tests never touch the user's real boxes, data, containers,
+volumes, images or tmux servers. This is enforced in code by the test guard
+(`internal/testguard`), which is active inside every test binary and in any
+process that has `AI_BOX_TEST=1`. It doesn't depend on the label scoping of
+containers (`ai-box.data=<hash>`), which stays as an extra safeguard in
+production.
+
+**Docker.** Real-Docker tests run against a dedicated Docker-in-Docker daemon.
+`scripts/test-docker.sh` starts or reuses the container `ai-box-test-dind`
+(image `docker:dind`, privileged, `/var/lib/docker` on the volume
+`ai-box-test-dind-data` so that image builds are cached between runs). The
+daemon listens on `127.0.0.1:23750` and has the daemon label
+`ai-box-test-daemon=1`.
+
+The daemon requires mutual TLS. Binding to loopback is no boundary, because
+Docker Desktop and OrbStack forward `host.docker.internal` to the host's
+loopback, so any container on the user's Docker, including a real box, could
+otherwise reach a privileged daemon. The script generates a CA, a server
+certificate (SANs `127.0.0.1` and `localhost`) and a client certificate with
+openssl into `dind-tls` under the test folder (mode 0700), regenerates them
+when a file is missing or about to expire, and deletes the CA key right after
+signing. The daemon container gets the server side through
+`DOCKER_TLS_CERTDIR`. Tests use `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`
+pointing at the client side. No box mounts the test folder, so no box can
+present a client certificate. Certificates from anywhere else are never used.
+`TestDaemonRefusesClientsWithoutCertificate` shows that a plain HTTP request
+and a TLS handshake without a client certificate are refused.
+
+The script stops the daemon container when it ends, also on failure or
+interrupt. `AI_BOX_TEST_KEEP_DIND=1` keeps it running for faster iteration,
+which is safe only because of the mutual TLS. The volume with the image cache
+is always kept. The script exports `DOCKER_HOST` and
+`AI_BOX_TEST_DOCKER_HOST` with the daemon's address, and sets `TMPDIR` to the
+folder `/tmp/ai-box-test` (override: `AI_BOX_TEST_ROOT`), which is bind-mounted into the daemon container
+at the same path, so that bind mounts of test folders resolve inside it. The
+folder is short, because tmux socket paths are limited to about 100 bytes. The
+daemon container and its volume are the only objects the script creates on the
+user's own daemon. It never lists, and only starts, stops and removes those
+two objects.
+
+When the guard is active, `docker.Exec` refuses every call unless
+`DOCKER_HOST` equals `AI_BOX_TEST_DOCKER_HOST`, no Docker context is set,
+`DOCKER_TLS_VERIFY` is `1`, `DOCKER_CERT_PATH` is inside the temp folder, the
+address is `tcp://127.0.0.1:<port>`, and the daemon reports the test label.
+A fake docker binary, which the guard recognizes by a handshake flag, needs no
+daemon and is always allowed. The binary end-to-end test sets `AI_BOX_TEST=1`
+in the binary's environment, so the binary has the same guard. Tests that call
+the docker binary directly go through `dockerCmd`, which applies the same
+check.
+
+**Folders.** While the guard is active, `paths.FromEnv` refuses a data,
+config or cache folder outside the temp folder (`os.TempDir()`, with symlinks
+resolved, so `/var` and `/private/var` on macOS compare equal). The defaults
+under the real home folder fall outside it, so a test or an `AI_BOX_TEST=1`
+run without the `AI_BOX_*` overrides gets an error. `testguard.UserHomeDir`
+replaces `os.UserHomeDir` in the program and refuses a home folder outside the
+temp folder in the same way.
+
+**Host home.** The Claude adapter reads `~/.claude` and `~/.claude.json` only
+through `HostInfo.Home`. `HostInfo.Check` refuses a home outside the temp
+folder, and the launcher and the adapter call it before they read anything.
+Tests pass a home folder that they created.
+
+**tmux.** Every tmux call of a `tmux.Session` goes through one function, which
+fails while the guard is active unless the server is a named one (`-L`) and
+`TMUX_TMPDIR` in the session's environment is inside the temp folder. The
+default tmux server and the default socket folder are refused.
+
+**Guard tests.** `internal/testguard`, `internal/paths`, `internal/tmux`,
+`internal/docker` and the Claude adapter have unit tests that show each
+refusal above, and `cmd/ai-box` has a test that builds the program and shows
+that `AI_BOX_TEST=1` turns the guard on in a process that isn't a test binary.
+`scripts/check.sh` runs the unit tests with `HOME` set to a sandbox folder
+that contains sentinel files at the default places of the data, config and
+cache folders and of the host's `~/.claude`. It fails when a test changed or
+created anything in the sandbox, which is what a test would do that reached
+for a default folder.
 
 ## 16. Left out
 

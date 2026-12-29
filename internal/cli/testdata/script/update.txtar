@@ -1,0 +1,15 @@
+# The background update records the newest version in images.json.
+ai-box internal update fake
+stderr 'fake is at 1'
+grep '"version": "1"' $AI_BOX_DATA/images.json
+! grep '"version": "0"' $AI_BOX_DATA/images.json
+
+# A launch after the check runs normally.
+cd proj
+ai-box new --plain
+stderr 'harness exited normally'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"
+-- data/images.json --
+{"harnesses":{"fake":{"version":"0","checked":"2020-01-01T00:00:00Z"}},"tags":{}}

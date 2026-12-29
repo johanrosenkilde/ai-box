@@ -1,0 +1,6 @@
+primary  $ROOT/proj -> /work/proj ro
+user     $ROOT/lib -> /work/lib ro
+profile  $ROOT/npmrc -> /home/user/.npmrc ro
+profile  $ROOT/run/mounts/01 -> /home/user/.token ro generated
+state    volume:ai-box-stealth-6f1c2b0e-3d4a-4c1e-9a77-0b5e8f2d9c11/state/.claude -> /home/user/.claude rw
+config   /Users/test/.claude/settings.json -> /home/user/.claude/settings.json ro

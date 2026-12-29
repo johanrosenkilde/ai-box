@@ -1,0 +1,3 @@
+user	Example prompt that starts a subagent
+tool	Agent: example subagent task
+assistant	Example reply after the subagent.

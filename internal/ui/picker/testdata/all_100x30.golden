@@ -1,0 +1,12 @@
+  Boxes
+  Scope  all boxes · 4 boxes   Tab: this repo (0)
+  Filter ▸ type to filter_
+
+    WHEN      ID        TITLE                         REPO            FOLDER
+    ● busy    6f1c2b0e  Refactor the parser           example/parser  ~/code/parser
+    2h        a93d41c7  A very long title that has …  example/parser  ~/code/parser-fork
+  ▸ ● idle    0b5e8f2d  Fix the layout                example/site    …/nested/folder/for/the/site
+      ↳ matched text from the session
+    3d        c27e90ab  Write the docs                example/site    ~/code/site
+
+  ↑ ↓ move  ·  Enter choose  ·  Tab scope  ·  Esc cancel

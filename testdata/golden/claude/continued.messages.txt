@@ -1,0 +1,3 @@
+user	Later example prompt in the new transcript
+tool	Write: /work/proj/example.txt
+assistant	Later example reply.

@@ -45,39 +45,47 @@ choice and keep going.
 |---|---|
 | `go test ./...` | All unit, contract, golden and CLI script tests. No Docker needed. Must run in under a minute. |
 | `go test ./... -run X -update` | Rewrites golden files for the tests that match `X`. Review the diff before committing. |
-| `AI_BOX_DOCKER_TESTS=1 go test -tags docker ./test/integration/...` | Real-Docker tests. Needs Docker running. |
-| `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...`. |
+| `scripts/test-docker.sh` | Real-Docker tests (`go test -tags docker ./test/integration/...`) against the dedicated test daemon `ai-box-test-dind`. The first run pulls `docker:dind` and builds the images inside it, later runs reuse them. The daemon requires mutual TLS with certificates that the script generates under `/tmp/ai-box-test/dind-tls`, and it is stopped when the script ends, unless `AI_BOX_TEST_KEEP_DIND=1` is set (safe only because of the TLS). `scripts/test-docker.sh stop` stops the daemon and `reset` removes it and its image cache. Running the tagged tests without the script is refused by the test guard. |
+| `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...` with `HOME` set to a sandbox folder of sentinel files. The script fails when a test changed or created anything in it. |
+
+Tests never reach the user's real folders or tmux servers. The test guard
+(design section 15.1) makes `paths`, `tmux` and `HostInfo` refuse anything
+outside the temp folder, so a test that needs a data, config or cache folder, a
+home folder or a tmux socket folder creates it with `t.TempDir()` or
+`testutil.Isolate`. A tmux socket folder is a short folder from
+`os.MkdirTemp("", "x")`, because socket paths are limited to about 100 bytes.
 
 ### 3.2 Fixtures
 
-Create fixtures with a small Go program, `internal/tools/mkfixture`, run by
-hand and not by tests. It reads a transcript from `claude-box-sessions/` and
-writes a scrubbed copy to `testdata/claude/<name>/`:
+Fixtures are synthetic. They are never derived from real sessions, because
+real transcripts contain personal data. Each fixture is a folder
+`testdata/claude/<name>/` with a `fixture.json` (the expected `session_id` and
+`title`) and a `state/.claude/projects/-work-proj/` folder holding minimal
+hand-written JSONL transcripts:
 
-- Keep the record types and the JSON structure.
-- Cut every string longer than 200 characters to 200 characters.
-- Replace `/Users/johan` with `/Users/test` everywhere.
-- Drop `api-request`, `api-request-blob` and `api-request-shape` records,
-  because they contain the full prompt.
-- Replace any string that matches `sk-ant-[A-Za-z0-9_-]+` with
-  `sk-ant-REDACTED`.
-- Keep at most 40 records, chosen so that the fixture still contains the
-  features under test.
+- Session and message IDs are fresh random UUIDs; agent and tool-result names
+  are invented.
+- All text is neutral placeholder text, all timestamps are from a fixed
+  invented date, and the working folder is `/work/proj`.
+- Only the record types, field names and shapes that the adapter reads are
+  present.
 
-Make at least these fixtures:
+The fixtures are:
 
-- `simple`: one short session with an `ai-title`.
-- `custom-title`: a session with a `custom-title` record after an `ai-title`.
-- `subagents`: a session with a sidecar folder holding `subagents/` and
-  `tool-results/`.
+- `simple`: a short session with an `ai-title`.
+- `custom-title`: a `custom-title` record after an `ai-title`.
+- `no-title`: no title records, so the title comes from the first prompt
+  that has enough words. Injected and `isMeta` records come first.
+- `subagents`: a sidecar folder with `subagents/` (a sidechain transcript and
+  its `meta.json`) and `tool-results/`.
 - `continued`: two sessions linked by a `continued-in` record.
+- `bash-only`: only bash-mode and local-command records, so there is no title
+  and no message.
+- `bash-then-prompt`: bash-mode records followed by a real prompt.
 
-Also write `testdata/claude-box/history.json` with a few scrubbed entries
-that refer to these fixtures, for the importer.
-
-A test, `TestFixturesHaveNoSecrets` in `internal/tools/mkfixture`, walks
-`testdata/` and fails on any match of `sk-ant-` that isn't `sk-ant-REDACTED`,
-and on any `/Users/johan`.
+`TestTestdataHasNoSecrets` in `internal/testutil` walks `testdata/` and fails
+on any `sk-ant-` string other than `sk-ant-REDACTED`, and on any
+`/Users/johan`.
 
 ### 3.3 Test layers
 
@@ -99,11 +107,21 @@ and on any `/Users/johan`.
    fake records each call as a JSON line in `$FAKEDOCKER_LOG`, and its exit
    codes and outputs can be set through environment variables.
 5. **Integration tests**: `test/integration`, behind the `docker` build tag
-   and `AI_BOX_DOCKER_TESTS=1`. They build the real images and run real
+   and run by `scripts/test-docker.sh`, which sets `AI_BOX_DOCKER_TESTS=1` and
+   points `DOCKER_HOST` at the test daemon (design section 15.1). They build the real images and run real
    containers with the fake harness (`internal/harness/fake`). The fake
    harness is a small shell script in a test image that writes a transcript
    in a simple JSON lines format and exits with a chosen code. Real Claude
    Code or pi runs need an API key and are only done by hand.
+6. **End-to-end tests of the binary**: `test/integration/binary_test.go`
+   builds `cmd/ai-box` and runs it against the test daemon with `AI_BOX_*`
+   overrides, `AI_BOX_TEST=1` and temporary folders. One build is the plain binary, which must
+   register exactly the `claude` adapter (`ai-box internal harnesses`). The
+   other is built with the tag `aiboxfake`, which makes `cmd/ai-box` also
+   import the fake adapter, and runs `ai-box new --plain` and
+   `ai-box resume --plain` with the fake harness. Users never get the fake
+   adapter, because only that tag registers it. A plain unit test in
+   `cmd/ai-box` also checks the registration without Docker.
 
 ## 4. Milestones
 
@@ -194,12 +212,9 @@ Tests: the contract test on every fixture; `InitState` on a sample
 `~/.claude` that contains symlinks and plugins; `continued-in` following; the
 fallback to the newest transcript.
 
-Before writing `Command`, run `claude --help` in a container built from the
-harness image (M6 can be done first for this) and check that `--session-id`
-and `--resume` exist. If `--session-id` is missing, implement the fallback
-from design section 6.2, which reads the session ID from
-`.claude/sessions/<pid>.json`, and test it with a fixture status file. If
-`--resume` is missing, stop and ask.
+`claude --session-id` and `--resume` are verified to exist. `InitState`
+takes the box and the host info (with the API key), and `Command` uses the
+launch context's `SessionID`.
 
 Done: contract tests pass for all fixtures.
 
@@ -245,6 +260,46 @@ under `boxes/<id>/state`; the resume argv contains the session.
 
 Done: you can run `ai-box --plain` by hand in a test folder and resume it.
 
+### M7b. Harness status
+
+Build: `assets/docker/ai-box-status` (the script hooks call), copied in by
+the harness layer; the `status/` folder and its mount; `StatusHooks` in the
+Claude adapter (generated `--settings` file with `UserPromptSubmit`, `Stop`
+and `SessionStart` hooks) and in the fake adapter; the launcher's five-second
+poll with correction and heartbeat; `stopped` at exit; the stale-file sweep;
+`running` and `state` in `ai-box ls --json`; `last_active_at` on status
+changes (design section 3.4).
+
+Tests:
+- The hook script, run in a temp folder with `busy` and then `idle`, writes
+  valid JSON with the documented schema, changes `since` only when `state`
+  changes, and replaces the file with a rename.
+- The poll, with a fake clock and a fake `Status()`: a `busy` file with an
+  adapter status of `idle` is corrected to `idle`; `checked` advances on
+  every poll even when nothing else changes; `last_active_at` changes only on
+  a state change.
+- The launcher writes `stopped` after a normal exit, an error exit and a
+  cancelled context.
+- The sweep: a `busy` file for a box whose lock is free is rewritten to
+  `stopped` by any ai-box command; a file for a box whose lock is held is
+  left alone.
+- `ai-box ls --json` golden output for a running box with a fresh `checked`,
+  a running box with a stale `checked`, and a stopped box.
+- Claude adapter: golden generated settings file.
+- Stealth entry (design section 3.4): the entry holds only the documented
+  fields while the box runs, the launcher removes the folder on exit, and the
+  sweep removes the folder of a stealth box whose lock is free. `ai-box ls`
+  lists a running stealth box and never a stopped one.
+- Integration (fake harness): the status file changes from `busy` to `idle`
+  inside a real container, and is `stopped` after exit.
+
+An integration test checks that `--settings` adds hooks without replacing
+the user's `settings.json` (it runs `claude -p` without credentials, which
+stops after the SessionStart hooks).
+
+Done: tests pass. A manual run of a real Claude box shows `busy` while it
+works, `idle` after the reply, and `idle` after Esc within five seconds.
+
 ### M8. Prompt composition
 
 Build: `internal/prompt`, assets `base.md` and `claude.md`, `@`-import
@@ -280,15 +335,37 @@ input, covering each option and the primary folder; the non-terminal error.
 
 Done: tests pass, and a manual check of the prompt in a terminal works.
 
+### M10b. Repo
+
+Build: `internal/repo` with URL normalisation and `Detect` (design
+section 3.5); the `repo` property in `box.json`; detection at launch, at
+resume and when the box exits; an exported `Launcher.RefreshRepo` that M12
+calls at each F1 restart.
+
+Tests: table tests of URL normalisation (ssh, scp-like, `ssh://` with a port,
+https with credentials, with and without `.git` and a trailing slash, nested
+groups, upper-case host); detection against temp git repos made in the test
+(no remote, `origin`, another remote only, `origin` among several, a
+subfolder, a folder outside git); the stored repo is kept when the folder is
+missing; a launcher test where a remote is added while the box runs and the
+box has the new repo after exit; a blank box has no repo.
+
+Done: tests pass.
+
 ### M11. Picker, ls, show, search, transcribe
 
-Build: `internal/ui/picker`, `ls`, `show`, `search` (interactive and
-`--json`), `transcribe`, `rm`, `resume` without arguments and with `--last`.
+Build: `internal/ui/picker`, `ls` (extending the M7b command with the repo
+column, `--repo NAME` and `--folder PATH`, where `.` means the current folder's repo or
+the current folder), `show`, `search` (interactive
+and `--json`, same filters), `transcribe`, `rm`, `resume` without arguments
+and with `--last`. There is no `--here` flag. The picker starts with the boxes
+of the current repo when there are any, and with all boxes otherwise.
 
 Tests: golden `ls` and `show` output (text and `--json`) for a store with a
 few boxes made from fixtures; search matches and snippets; headless search
 output without a terminal; transcript Markdown golden per fixture; picker
-model tests (filtering, Tab between this folder and all) using bubbletea's
+model tests (filtering, Tab between this repo and all, the start view)
+using bubbletea's
 model update functions, without a real terminal.
 
 Done: tests pass.
@@ -303,9 +380,16 @@ Tests: golden tmux config; status line output; menu model tests for each key,
 staged changes; launcher loop with the fake runner:
 a restart request leads to a second `Run` with the new mounts and resume
 args.
-Integration: start a box with the fake harness in tmux without attaching, add
-a mount through the menu's apply function, check the second container's
-mounts.
+Integration: start a box with the fake harness in a detached tmux session, add
+a mount the way the menu's apply function does (`Store.Update` and
+`launch.RequestRestart`), check the second container's mounts and that it
+resumes the same session. The tmux tests use a private socket per test and
+skip when tmux 3.2 or later is missing.
+Manual check in a real Claude box: a folder added with F1 is trusted after
+the restart, so Claude Code doesn't ask about it. `InitState` trusts `/work`
+and the box path of each mount at creation; if Claude Code doesn't treat
+folders under a trusted `/work` as trusted, the restart must update
+`.claude.json` with the new box paths.
 
 Done: tests pass, and a manual run shows the status bar and menu.
 
@@ -329,8 +413,16 @@ volume, cleanup of container and volume on any exit, startup sweep of stealth
 containers and volumes whose launcher is gone, telemetry env from the
 adapter).
 
+`mount.Plan` already rewrites the state mounts into the stealth volume with
+`volume-subpath`. This milestone creates the volume and fills it with the
+initial harness state before the first run.
+
+The launcher takes the box lock, then creates the minimal stealth entry
+(`Store.CreateStealthEntry`), writes the status file through the same poll as
+other boxes, and removes the entry on exit with `Store.RemoveStealthEntry`.
+
 Tests (fake runner): the launcher creates the volume with the box ID label
-before the first `Run`; an F1 restart reuses the same volume and resumes the
+and fills it before the first `Run`; an F1 restart reuses the same volume and resumes the
 same session; the volume is removed after a normal exit, an error exit and a
 cancelled context; the startup sweep removes a labelled volume whose launcher
 is gone and keeps one whose launcher process is alive.
@@ -363,7 +455,8 @@ folder to the new encoded path, and the contract test then finds the session
 there; `Relocate` refuses when the target already holds the same session ID;
 `move` to a folder with the same name changes only the host path; `move` to a
 folder with another name changes the box path and calls `Relocate`;
-`--keep-old` adds the old folder as an `rw` mount; `move` refuses a running
+`--keep-old` adds the old folder as an `rw` mount; `move` detects the repo
+again for the new folder; `move` refuses a running
 box and a blank box. Script test: after `move`, `ai-box resume` runs docker
 with the new mount and the resume argv for the same session.
 
@@ -373,17 +466,20 @@ Done: tests pass.
 
 Build: `cmd/ai-box-import` and `internal/importer` (design section 14).
 
-Tests: on `testdata/claude-box/`: history entries become boxes with the
+Tests use synthetic fixtures built in the test code, never the real sample
+copy. They check that history entries become boxes with the
 right folder, mounts and profile; orphans are skipped without `--map` and
 imported with it; a second run imports nothing; `--dry-run` writes nothing.
-After import, `ai-box ls` shows the boxes and the Claude adapter finds their
-sessions and titles.
+A box whose folder exists gets its repo from `repo.Detect`. After import,
+`ai-box ls` shows the boxes and the Claude adapter finds their sessions and
+titles.
 
 Done: tests pass. Then tell the user the tool is ready to run on the real
 `claude-box-sessions/` folder; don't run it on real data yourself.
 
 ## 5. Order and parallel work
 
-M0 to M7 must be done in order. After M7, M8 to M11 are independent of each
-other. M12 needs M10 and M11. M13 needs M5 to M7. M14 needs M7 and M9. M15
-needs M6. M16 needs M5 and M7. M17 needs M5 and M11.
+M0 to M7 and then M7b must be done in order. After M7b, M8 to M10b are
+independent of each other. M11 needs M10b. M12 needs M10 and M11. M13 needs M5
+to M7. M14 needs M7 and M9. M15 needs M6. M16 needs M5, M7 and M10b. M17 needs
+M5, M10b and M11.
