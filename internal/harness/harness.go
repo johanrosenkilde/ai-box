@@ -207,6 +207,31 @@ type Adapter interface {
 	// Relocate moves the session so that the harness finds it after the
 	// primary folder's box path changes from oldBox to newBox.
 	Relocate(stateDir, oldBox, newBox string) error
+
+	// NewAccountRules is the version of the rules that PrepareForNewAccount
+	// applies. It increases when the rules change.
+	NewAccountRules() int
+	// PrepareForNewAccount rewrites the session's files so that they no
+	// longer depend on the account or organization that created them.
+	PrepareForNewAccount(s Session, o PrepareOptions) (Prepared, error)
+}
+
+// PrepareOptions are the inputs of Adapter.PrepareForNewAccount.
+type PrepareOptions struct {
+	// StateDir is the box's state folder; the session's files are inside it.
+	StateDir string
+	// OriginalsDir receives a copy of each file before it changes, at the
+	// file's path relative to StateDir. An existing copy is never replaced.
+	OriginalsDir string
+	// DryRun reports what would change and writes nothing.
+	DryRun bool
+}
+
+// Prepared reports what PrepareForNewAccount changed.
+type Prepared struct {
+	Files   int // files rewritten
+	Removed int // blocks removed or neutralised
+	Dropped int // records dropped
 }
 
 var (

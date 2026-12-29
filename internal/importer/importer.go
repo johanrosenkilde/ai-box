@@ -453,8 +453,124 @@ func apply(o Options, it *Item) (err error) {
 	if !ok || s.ID != created.SessionID {
 		return fmt.Errorf("the imported transcript isn't found as the box's session")
 	}
+	prep, err := o.Adapter.PrepareForNewAccount(s, harness.PrepareOptions{
+		StateDir: state, OriginalsDir: originalsDir(o.Store, created.ID)})
+	if err != nil {
+		return fmt.Errorf("rewriting the session for a new account: %w", err)
+	}
+	if err := markRewritten(o, created.ID); err != nil {
+		return err
+	}
+	if prep.Removed > 0 {
+		it.Notes = append(it.Notes, fmt.Sprintf("rewrote %d file(s), removed %d block(s), dropped %d record(s)", prep.Files, prep.Removed, prep.Dropped))
+	}
 	it.BoxID = created.ID
 	return nil
+}
+
+func originalsDir(st *box.Store, id string) string {
+	return filepath.Join(st.Dir(id), "imported", "original")
+}
+
+func markRewritten(o Options, id string) error {
+	_, err := o.Store.Update(id, func(b *box.Box) {
+		if b.ImportedFrom != nil {
+			b.ImportedFrom.Rewrite = &box.Rewrite{Rules: o.Adapter.NewAccountRules(), At: time.Now().UTC()}
+		}
+	})
+	return err
+}
+
+// Actions of a rewrite item.
+const (
+	RwRewrite = "rewrite"
+	RwCurrent = "current"
+	RwRunning = "running"
+	RwFailed  = "failed"
+)
+
+// RewriteItem is one line of RewriteExisting's result.
+type RewriteItem struct {
+	BoxID  string
+	Title  string
+	Action string
+	Note   string
+}
+
+// RewriteExisting applies the adapter's new-account rewrite to the imported
+// boxes that don't have the current rule version. It skips running boxes.
+// With DryRun it writes nothing.
+func RewriteExisting(o Options) ([]RewriteItem, error) {
+	boxes, err := o.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	var items []RewriteItem
+	for _, b := range boxes {
+		if b.ImportedFrom == nil || b.ImportedFrom.Source != Source || b.Harness != o.Adapter.Name() {
+			continue
+		}
+		it := RewriteItem{BoxID: b.ID, Title: b.Title}
+		switch {
+		case b.ImportedFrom.Rewrite != nil && b.ImportedFrom.Rewrite.Rules >= o.Adapter.NewAccountRules():
+			it.Action = RwCurrent
+		case o.Store.IsRunning(b.ID):
+			it.Action, it.Note = RwRunning, "box is running; stop it first"
+		default:
+			it.Action, it.Note = rewriteBox(o, b)
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func rewriteBox(o Options, b *box.Box) (action, note string) {
+	lock, err := o.Store.Lock(b.ID)
+	if err != nil {
+		return RwRunning, "box is running; stop it first"
+	}
+	defer lock.Release()
+	state := o.Store.StateDir(b.ID)
+	s, ok, err := o.Adapter.Session(state)
+	if err != nil {
+		return RwFailed, err.Error()
+	}
+	if !ok {
+		return RwFailed, "no session found"
+	}
+	prep, err := o.Adapter.PrepareForNewAccount(s, harness.PrepareOptions{
+		StateDir: state, OriginalsDir: originalsDir(o.Store, b.ID), DryRun: o.DryRun})
+	if err != nil {
+		return RwFailed, err.Error()
+	}
+	if !o.DryRun {
+		if err := markRewritten(o, b.ID); err != nil {
+			return RwFailed, err.Error()
+		}
+	}
+	return RwRewrite, fmt.Sprintf("%d file(s), %d block(s) removed, %d record(s) dropped", prep.Files, prep.Removed, prep.Dropped)
+}
+
+// PrintRewrite writes one line per box and a summary.
+func PrintRewrite(w io.Writer, items []RewriteItem, dryRun bool) {
+	n := map[string]int{}
+	for _, it := range items {
+		act := strings.ToUpper(it.Action)
+		if dryRun && it.Action == RwRewrite {
+			act = "WOULD REWRITE"
+		}
+		n[it.Action]++
+		fmt.Fprintf(w, "%s  %s  %q  %s\n", act, it.BoxID, box.DisplayTitle(it.Title), it.Note)
+	}
+	verb := "rewritten"
+	if dryRun {
+		verb = "would rewrite"
+	}
+	fmt.Fprintf(w, "\nSummary: %d %s, %d already current, %d running (skipped), %d failed\n",
+		n[RwRewrite], verb, n[RwCurrent], n[RwRunning], n[RwFailed])
+	if dryRun {
+		fmt.Fprintln(w, "Dry run: nothing was written.")
+	}
 }
 
 func copyFile(src, dst string) error {

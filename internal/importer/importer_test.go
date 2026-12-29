@@ -277,3 +277,121 @@ func TestOrderedSortsByPathAndGroupsRefused(t *testing.T) {
 		t.Fatalf("order:\n got  %v\n want %v", got, want)
 	}
 }
+
+const thinkLine = `{"type":"assistant","uuid":"a1","parentUuid":null,"timestamp":"2026-01-02T11:00:00Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"SIGX"},{"type":"text","text":"hi"}]}}`
+
+// signedEnv imports one session with a signed thinking block and returns the box.
+func signedEnv(t *testing.T) (*env, *box.Box) {
+	e := newEnv(t)
+	sid := uuid.NewString()
+	e.write(filepath.Join(e.projects, "-work-alpha", sid+".jsonl"),
+		`{"type":"user","timestamp":"2026-01-02T10:00:00Z","message":{"role":"user","content":"placeholder prompt"}}`+"\n"+thinkLine+"\n")
+	e.write(filepath.Join(e.projects, "-work-alpha", sid, "subagents", "agent-1.jsonl"), thinkLine+"\n")
+	e.entry("h1", "2026-01-02T10:00:00Z", "claude-box", filepath.Join(e.root, "alpha"), sid)
+	e.run(false, nil)
+	boxes, _ := e.store.List()
+	if len(boxes) != 1 {
+		t.Fatalf("%d boxes", len(boxes))
+	}
+	return e, boxes[0]
+}
+
+func transcriptOf(e *env, b *box.Box) string {
+	return filepath.Join(e.store.StateDir(b.ID), ".claude/projects/-work-alpha", b.SessionID+".jsonl")
+}
+
+func TestImportRewritesForNewAccount(t *testing.T) {
+	e, b := signedEnv(t)
+	data, _ := os.ReadFile(transcriptOf(e, b))
+	if strings.Contains(string(data), "SIGX") {
+		t.Error("signature left in the imported transcript")
+	}
+	if b.ImportedFrom.Rewrite == nil || b.ImportedFrom.Rewrite.Rules != 1 {
+		t.Errorf("rewrite %+v", b.ImportedFrom.Rewrite)
+	}
+	orig, err := os.ReadFile(filepath.Join(e.store.Dir(b.ID), "imported/original/.claude/projects/-work-alpha", b.SessionID+".jsonl"))
+	if err != nil || !strings.Contains(string(orig), "SIGX") {
+		t.Errorf("original not saved: %v", err)
+	}
+	// The source stays untouched.
+	src, _ := os.ReadFile(filepath.Join(e.projects, "-work-alpha", b.SessionID+".jsonl"))
+	if !strings.Contains(string(src), "SIGX") {
+		t.Error("source was modified")
+	}
+}
+
+// oldBox puts a box into the state of an import made before the rewrite existed.
+func oldBox(t *testing.T, e *env, b *box.Box) {
+	e.write(transcriptOf(e, b), `{"type":"user","timestamp":"2026-01-02T10:00:00Z","message":{"role":"user","content":"p"}}`+"\n"+thinkLine+"\n")
+	if _, err := e.store.Update(b.ID, func(x *box.Box) { x.ImportedFrom.Rewrite = nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRewriteExisting(t *testing.T) {
+	e, b := signedEnv(t)
+	oldBox(t, e, b)
+	o := e.opts(true, nil)
+	items, err := RewriteExisting(o)
+	if err != nil || len(items) != 1 || items[0].Action != RwRewrite {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if d, _ := os.ReadFile(transcriptOf(e, b)); !strings.Contains(string(d), "SIGX") {
+		t.Error("dry run wrote")
+	}
+	var buf bytes.Buffer
+	PrintRewrite(&buf, items, true)
+	if !strings.Contains(buf.String(), "WOULD REWRITE") || !strings.Contains(buf.String(), "Summary: 1 would rewrite") {
+		t.Errorf("output %q", buf.String())
+	}
+	o.DryRun = false
+	items, err = RewriteExisting(o)
+	if err != nil || items[0].Action != RwRewrite {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if d, _ := os.ReadFile(transcriptOf(e, b)); strings.Contains(string(d), "SIGX") {
+		t.Error("not rewritten")
+	}
+	if nb, _ := e.store.Load(b.ID); nb.ImportedFrom.Rewrite == nil {
+		t.Error("rewrite not recorded")
+	}
+	items, _ = RewriteExisting(o)
+	if items[0].Action != RwCurrent {
+		t.Errorf("second run %+v", items)
+	}
+}
+
+func TestRewriteExistingRefusesRunning(t *testing.T) {
+	e, b := signedEnv(t)
+	oldBox(t, e, b)
+	lock, err := e.store.Lock(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	items, err := RewriteExisting(e.opts(false, nil))
+	if err != nil || items[0].Action != RwRunning {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if d, _ := os.ReadFile(transcriptOf(e, b)); !strings.Contains(string(d), "SIGX") {
+		t.Error("running box was rewritten")
+	}
+}
+
+func TestRewriteExistingRefusesSymlink(t *testing.T) {
+	e, b := signedEnv(t)
+	oldBox(t, e, b)
+	p := transcriptOf(e, b)
+	data, _ := os.ReadFile(p)
+	target := filepath.Join(e.root, "real.jsonl")
+	os.WriteFile(target, data, 0o644)
+	os.Remove(p)
+	os.Symlink(target, p)
+	items, err := RewriteExisting(e.opts(false, nil))
+	if err != nil || items[0].Action != RwFailed {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if d, _ := os.ReadFile(target); !strings.Contains(string(d), "SIGX") {
+		t.Error("symlink target changed")
+	}
+}

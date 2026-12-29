@@ -221,6 +221,15 @@ func (*Adapter) Relocate(stateDir, oldBox, newBox string) error {
 	return err
 }
 
+// NewAccountRules is the version of the fake's rules, which change nothing.
+func (*Adapter) NewAccountRules() int { return 1 }
+
+// PrepareForNewAccount does nothing, because the fake's transcripts don't
+// depend on an account.
+func (*Adapter) PrepareForNewAccount(harness.Session, harness.PrepareOptions) (harness.Prepared, error) {
+	return harness.Prepared{}, nil
+}
+
 // StatusHooks makes the fake harness script call ai-box-status.
 func (*Adapter) StatusHooks(harness.LaunchContext) (harness.Contribution, error) {
 	return harness.Contribution{Env: map[string]string{"FAKE_STATUS_HOOKS": "1"}}, nil

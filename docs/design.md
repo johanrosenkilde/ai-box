@@ -629,6 +629,13 @@ type Adapter interface {
     // Relocate moves the session so that the harness finds it after the
     // primary folder's box path changes from oldBox to newBox.
     Relocate(stateDir, oldBox, newBox string) error
+
+    // PrepareForNewAccount rewrites the session's files so that they no
+    // longer depend on the account or organization that created them. It
+    // copies each file it changes to o.OriginalsDir first, never replacing an
+    // existing copy. NewAccountRules is the version of the rules.
+    NewAccountRules() int
+    PrepareForNewAccount(s Session, o PrepareOptions) (Prepared, error)
 }
 
 type LaunchContext struct {
@@ -707,6 +714,10 @@ need fixing.
 Adapters register themselves in `internal/harness` by name. Adding a harness
 means adding a package that implements `Adapter`, its Dockerfile layer and
 prompt asset, and a contract test with fixtures (section 15.3).
+
+`PrepareForNewAccount` exists for sessions that move between accounts, which
+is what the importer does. It writes atomically, refuses symlinks and
+non-regular files, and does nothing on a second run.
 
 ### 6.2 Claude Code
 
@@ -1183,6 +1194,7 @@ has no knowledge of claude-box. The code is in `internal/importer`.
 
 ```
 ai-box-import [--history FILE] [--projects DIR] [--map NAME=HOSTPATH]... [--dry-run]
+ai-box-import --rewrite-existing [--dry-run]
 ```
 
 `--history` defaults to `~/.local/share/claude-box/history.json` and
@@ -1215,6 +1227,24 @@ data folder, so the `AI_BOX_*` overrides apply. The sources are only read.
   run imports nothing.
 - `--dry-run` prints one line per session (action, session, host path, title,
   notes) and a summary, and writes nothing. A real run prints the same.
+
+- The importer calls `PrepareForNewAccount` for every new box, with the
+  originals going to `boxes/<id>/imported/original/`, at their path relative
+  to the state folder. `imported_from.new_account_rewrite` in box.json records
+  the rule version and the time. The Claude rules (version 1) apply to every
+  record whose `message.content` is an array, including the
+  `api-request-blob` records and the subagent transcripts:
+  `thinking` and `redacted_thinking` blocks are removed, because their
+  signatures belong to the organization; the server-side tool blocks
+  (`server_tool_use` and the `*_tool_result` types of server tools) are
+  removed, because they hold encrypted content; the `citations` field of text
+  blocks is removed. A record left with empty content is dropped when only
+  `parentUuid` fields of other records refer to it, and those records then
+  point to its parent. Otherwise it keeps a text block `(omitted)`. All other
+  lines stay byte for byte identical.
+- `ai-box-import --rewrite-existing [--dry-run]` applies the rewrite to boxes
+  that `imported_from` lists and that lack the current rule version. It
+  refuses running boxes and prints one line per box and a summary.
 
 claude-box had no blank boxes, so there is nothing of that kind to import.
 
