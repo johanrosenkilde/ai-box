@@ -527,6 +527,11 @@ A model that can run commands in the box can still use the proxy while the
 box runs and so spend the key's credit, but it can't read the key, and the
 token is useless once the launcher exits.
 
+**Subscription logins.** Besides API keys, an adapter can accept a
+subscription token that `ai-box login` stored in the Keychain. The proxy
+treats it like a key, with a different header. `docs/credentials.md` is the
+design of the credential kinds, the store and the login commands.
+
 **Launch message.** The launcher prints the credential in use, for example
 `credential: ANTHROPIC_API_KEY from the host environment (sk-ant-…abcd), via proxy`.
 When no key is found it prints a warning and says that the harness will ask
@@ -1313,8 +1318,7 @@ for a default folder.
 These claude-box features are not part of ai-box: persistent containers
 (`-n`), git worktree support (`-w` and host worktree handling), AWS presets,
 labels, the separate `claude-box-ps` script (replaced by `ls`, `show` and
-`shell`), macOS Keychain lookups, the subscription and MCP OAuth login, cached
+`shell`), macOS Keychain lookups of the host's own logins, the MCP OAuth login, cached
 secrets, `copy` mounts and `adopt`. Copy mounts aren't needed because each box
 has its own writable harness config with the host config mounted read-only on
-top. The secret and token interfaces leave room for the credential features
-later.
+top. The subscription login is described in `docs/credentials.md`.

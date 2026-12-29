@@ -4,8 +4,7 @@ This document designs how ai-box supplies a harness with model credentials of
 more than one kind: provider API keys, as today, and subscription logins such
 as Claude Pro and Max. It extends section 4.5 of `docs/design.md` (the
 credential proxy) and the `Credentials` part of the adapter interface in
-section 6.1. Nothing here is implemented yet.
-
+section 6.1. 
 The rules from section 4.5 stay in force. The real credential never enters the
 container in any form, because the model's shell can read anything the harness
 can read. The container gets a per-box token and the address of a proxy on the
@@ -202,11 +201,11 @@ API keys as they are.
   image in a throwaway container without mounts. The user completes the
   browser flow; the container can't receive the browser's callback, so the
   user pastes the code that the browser shows, which Claude Code supports.
-  ai-box reads the token from the container's output, stores it, and doesn't
-  echo it. A fallback, `ai-box login claude --paste`, reads a token from a
-  hidden prompt for users who ran `claude setup-token` on the host.
+  Claude Code then prints the token, and the user pastes it into a hidden
+  prompt of ai-box. ai-box doesn't read the container's output. The same
+  prompt serves users who ran `claude setup-token` on the host.
 - The token is stored in the login Keychain as a generic password with service
-  `ai-box` and account `claude/subscription/<login>`, written and read through
+  `ai-box: claude subscription` and account `default` (the login name), written and read through
   `/usr/bin/security` so that ai-box's own reads don't prompt. Non-secret
   metadata (creation date, account email from the login output when shown)
   goes in the item's comment. On Linux the store is a 0600 file under the
@@ -412,9 +411,8 @@ credential = "subscription"     # the token from `ai-box login claude`
 Values are the adapter's kind IDs, plus two that every adapter accepts:
 
 - `auto` (the default): the first kind, in the adapter's order, whose value is
-  available. For Claude Code the order is the API key, then the subscription.
-  This matches Claude Code's own precedence and means that an
-  `ANTHROPIC_API_KEY` in the calling shell wins, as today.
+  available. For Claude Code the order is the subscription, then the API key,
+  so that API credit isn't spent while a subscription is available.
 - `none`: no proxy. The harness asks for a login inside the box (option (d)).
 
 A profile that asks for a kind whose value is missing stops the launch with a
@@ -434,7 +432,7 @@ warning: no Claude credential found; the harness will ask for a login inside the
 
 Commands:
 
-- `ai-box login <harness> [<kind>] [--name <login>] [--paste]`: obtains and
+- `ai-box login <harness> [<kind>] [--name <login>] [--status]`: obtains and
   stores a credential. The kind defaults to the adapter's only loginable kind.
 - `ai-box logout <harness> [<kind>] [--name <login>]`: deletes it from the
   store. It can't revoke a `setup-token` token; the message says so.
@@ -466,28 +464,26 @@ Commands:
 - design.md section 16 lists "the subscription login" as left out. That entry
   is replaced by a reference to this document once it is accepted.
 
-## 9. Open questions
+## 9. Decisions and open points
 
-1. **Terms.** The legal page forbids developers to "collect, store, or
-   intermediate" claude.ai session tokens. ai-box is your own tool, the token
-   is yours, and both sign-in and requests use the unmodified binary, but
-   ai-box still stores the token and its proxy inserts it. Is that acceptable
-   to you, also for other users of ai-box? If not, the subscription is limited
-   to option (d).
-2. **Account endpoints.** Does an interactive Claude Code session with
-   `CLAUDE_CODE_OAUTH_TOKEN` call `/api/oauth/profile`, `/api/oauth/usage` and
-   similar through the base URL or straight to `api.anthropic.com`? In the
-   second case the placeholder causes 401s there, and Claude Code may show a
-   warning or treat the token as revoked. This needs a test with a fake
-   upstream before the adapter is built. Intercept mode for
-   `api.anthropic.com` would resolve it.
-3. **Login capture.** Should `ai-box login claude` read the token from the
-   container's output (convenient, relies on the output format), or always
-   ask the user to paste it into a hidden prompt (robust, one more step)?
-4. **Default order.** Should `auto` prefer the API key, as Claude Code does,
-   or the subscription when both are available? The first keeps today's
-   behaviour; the second avoids spending API credit by accident.
-5. **Several accounts.** Is `login = "<name>"` per profile worth having now,
-   or is one subscription login per machine enough?
-6. **pi with a Claude subscription.** ai-box doesn't offer it. Is that the
-   right call, given that pi itself does?
+Decisions by the user:
+
+1. **Terms.** The recommended design is accepted: `ai-box login claude`
+   obtains a one-year token through `claude setup-token`, ai-box stores it in
+   the macOS Keychain under its own item, and the per-box proxy injects it. The
+   real token never enters the container.
+2. **Default order.** `credential = "auto"` prefers the subscription over the
+   API key when both are available.
+3. **Several accounts.** One subscription account for now. The store is shaped
+   so that more can be added (`Ref.Login`), and there is no selection UI.
+4. **pi.** pi is offered the API key only, not a Claude subscription.
+5. **Login capture.** The user runs `ai-box login claude`. ai-box runs the
+   unmodified `claude setup-token` in a throwaway container (`--rm`, no host
+   mounts, interactive terminal), and the user pastes the resulting token into
+   a hidden prompt in ai-box. ai-box doesn't read the token from the
+   container's output. It checks the shape loosely, stores the token, and
+   prints only a masked form. `ai-box login claude --status` shows whether a
+   token is stored and an estimate of its end. `ai-box logout claude` removes
+   it.
+
+Open: account endpoints (fact 1.1, last row). Section 10 records the probe.
