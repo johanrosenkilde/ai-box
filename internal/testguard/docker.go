@@ -23,15 +23,16 @@ var (
 // CheckDocker returns an error when the guard is active and binary would talk
 // to a Docker daemon other than the test daemon. A fake docker binary, which
 // talks to no daemon, is always allowed. A real one needs DOCKER_HOST to be
-// the address in AI_BOX_TEST_DOCKER_HOST, no Docker context, and a daemon that
-// reports the test label.
+// the address in AI_BOX_TEST_DOCKER_HOST, no Docker context, mutual TLS
+// (DOCKER_TLS_VERIFY=1 with DOCKER_CERT_PATH inside the temp folder), and a
+// daemon that reports the test label.
 func CheckDocker(binary string) error {
 	if !Active() {
 		return nil
 	}
 	verifyMu.Lock()
 	defer verifyMu.Unlock()
-	key := strings.Join([]string{binary, os.Getenv("DOCKER_HOST"), os.Getenv(EnvTestDockerHost), os.Getenv("DOCKER_CONTEXT")}, "\x00")
+	key := strings.Join([]string{binary, os.Getenv("DOCKER_HOST"), os.Getenv(EnvTestDockerHost), os.Getenv("DOCKER_CONTEXT"), os.Getenv("DOCKER_TLS_VERIFY"), os.Getenv("DOCKER_CERT_PATH")}, "\x00")
 	if err, ok := verified[key]; ok {
 		return err
 	}
@@ -53,6 +54,12 @@ func checkDocker(binary string) error {
 		return fmt.Errorf("refusing to use Docker: DOCKER_HOST (%q) isn't the test daemon %q", host, want)
 	case os.Getenv("DOCKER_CONTEXT") != "":
 		return fmt.Errorf("refusing to use Docker: DOCKER_CONTEXT is set")
+	}
+	if os.Getenv("DOCKER_TLS_VERIFY") != "1" {
+		return fmt.Errorf("refusing to use Docker: DOCKER_TLS_VERIFY must be 1; the test daemon requires a client certificate")
+	}
+	if certs := os.Getenv("DOCKER_CERT_PATH"); certs == "" || !InTempDir(certs) {
+		return fmt.Errorf("refusing to use Docker: DOCKER_CERT_PATH (%q) must be inside the test folder %s", certs, os.TempDir())
 	}
 	u, err := url.Parse(host)
 	if err != nil || u.Scheme != "tcp" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {

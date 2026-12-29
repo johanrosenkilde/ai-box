@@ -32,22 +32,35 @@ func TestCheckDockerRefusals(t *testing.T) {
 		want    string
 		context string
 		refused string // substring of the error, empty when allowed
+		verify  string // DOCKER_TLS_VERIFY, "1" when empty
+		certs   string // DOCKER_CERT_PATH, a folder in the temp folder when empty
 	}{
-		{"test daemon", good, host, host, "", ""},
-		{"no test host", good, host, "", "", EnvTestDockerHost},
-		{"default socket", good, "", host, "", "isn't the test daemon"},
-		{"other host", good, "unix:///var/run/docker.sock", host, "", "isn't the test daemon"},
-		{"same real socket", good, "unix:///var/run/docker.sock", "unix:///var/run/docker.sock", "", "tcp://127.0.0.1"},
-		{"remote host", good, "tcp://10.0.0.5:2375", "tcp://10.0.0.5:2375", "", "tcp://127.0.0.1"},
-		{"docker context", good, host, host, "orbstack", "DOCKER_CONTEXT"},
-		{"daemon without the label", fakeDaemon(t, "'other=1'"), host, host, "", "label"},
-		{"unreachable daemon", script(t, "exit 1"), host, host, "", "cannot ask"},
+		{"test daemon", good, host, host, "", "", "", ""},
+		{"no test host", good, host, "", "", EnvTestDockerHost, "", ""},
+		{"default socket", good, "", host, "", "isn't the test daemon", "", ""},
+		{"other host", good, "unix:///var/run/docker.sock", host, "", "isn't the test daemon", "", ""},
+		{"same real socket", good, "unix:///var/run/docker.sock", "unix:///var/run/docker.sock", "", "tcp://127.0.0.1", "", ""},
+		{"remote host", good, "tcp://10.0.0.5:2375", "tcp://10.0.0.5:2375", "", "tcp://127.0.0.1", "", ""},
+		{"docker context", good, host, host, "orbstack", "DOCKER_CONTEXT", "", ""},
+		{"daemon without the label", fakeDaemon(t, "'other=1'"), host, host, "", "label", "", ""},
+		{"unreachable daemon", script(t, "exit 1"), host, host, "", "cannot ask", "", ""},
+		{"no TLS verification", good, host, host, "", "DOCKER_TLS_VERIFY", "0", ""},
+		{"certificates outside the test folder", good, host, host, "", "DOCKER_CERT_PATH", "", "/etc/ssl"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("DOCKER_HOST", c.host)
 			t.Setenv(EnvTestDockerHost, c.want)
 			t.Setenv("DOCKER_CONTEXT", c.context)
+			verify, certs := c.verify, c.certs
+			if verify == "" {
+				verify = "1"
+			}
+			if certs == "" {
+				certs = t.TempDir()
+			}
+			t.Setenv("DOCKER_TLS_VERIFY", verify)
+			t.Setenv("DOCKER_CERT_PATH", certs)
 			err := CheckDocker(c.bin)
 			if c.refused == "" {
 				if err != nil {

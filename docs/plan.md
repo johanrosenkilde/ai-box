@@ -45,7 +45,7 @@ choice and keep going.
 |---|---|
 | `go test ./...` | All unit, contract, golden and CLI script tests. No Docker needed. Must run in under a minute. |
 | `go test ./... -run X -update` | Rewrites golden files for the tests that match `X`. Review the diff before committing. |
-| `scripts/test-docker.sh` | Real-Docker tests (`go test -tags docker ./test/integration/...`) against the dedicated test daemon `ai-box-test-dind`. The first run pulls `docker:dind` and builds the images inside it, later runs reuse them. `scripts/test-docker.sh stop` stops the daemon and `reset` removes it and its image cache. Running the tagged tests without the script is refused by the test guard. |
+| `scripts/test-docker.sh` | Real-Docker tests (`go test -tags docker ./test/integration/...`) against the dedicated test daemon `ai-box-test-dind`. The first run pulls `docker:dind` and builds the images inside it, later runs reuse them. The daemon requires mutual TLS with certificates that the script generates under `/tmp/ai-box-test/dind-tls`, and it is stopped when the script ends, unless `AI_BOX_TEST_KEEP_DIND=1` is set (safe only because of the TLS). `scripts/test-docker.sh stop` stops the daemon and `reset` removes it and its image cache. Running the tagged tests without the script is refused by the test guard. |
 | `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...` with `HOME` set to a sandbox folder of sentinel files. The script fails when a test changed or created anything in it. |
 
 Tests never reach the user's real folders or tmux servers. The test guard

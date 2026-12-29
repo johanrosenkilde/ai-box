@@ -69,6 +69,8 @@ func newBinaryEnv(t *testing.T, bin, configToml string) *binaryEnv {
 		"TMPDIR=" + os.TempDir(),
 		"DOCKER_HOST=" + os.Getenv("DOCKER_HOST"),
 		"AI_BOX_TEST_DOCKER_HOST=" + os.Getenv("AI_BOX_TEST_DOCKER_HOST"),
+		"DOCKER_TLS_VERIFY=" + os.Getenv("DOCKER_TLS_VERIFY"),
+		"DOCKER_CERT_PATH=" + os.Getenv("DOCKER_CERT_PATH"),
 	}
 	return e
 }

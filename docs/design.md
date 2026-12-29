@@ -1123,8 +1123,27 @@ production.
 `scripts/test-docker.sh` starts or reuses the container `ai-box-test-dind`
 (image `docker:dind`, privileged, `/var/lib/docker` on the volume
 `ai-box-test-dind-data` so that image builds are cached between runs). The
-daemon listens on `127.0.0.1:23750` without TLS and has the daemon label
-`ai-box-test-daemon=1`. The script exports `DOCKER_HOST` and
+daemon listens on `127.0.0.1:23750` and has the daemon label
+`ai-box-test-daemon=1`.
+
+The daemon requires mutual TLS. Binding to loopback is no boundary, because
+Docker Desktop and OrbStack forward `host.docker.internal` to the host's
+loopback, so any container on the user's Docker, including a real box, could
+otherwise reach a privileged daemon. The script generates a CA, a server
+certificate (SANs `127.0.0.1` and `localhost`) and a client certificate with
+openssl into `dind-tls` under the test folder (mode 0700), regenerates them
+when a file is missing or about to expire, and deletes the CA key right after
+signing. The daemon container gets the server side through
+`DOCKER_TLS_CERTDIR`. Tests use `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`
+pointing at the client side. No box mounts the test folder, so no box can
+present a client certificate. Certificates from anywhere else are never used.
+`TestDaemonRefusesClientsWithoutCertificate` shows that a plain HTTP request
+and a TLS handshake without a client certificate are refused.
+
+The script stops the daemon container when it ends, also on failure or
+interrupt. `AI_BOX_TEST_KEEP_DIND=1` keeps it running for faster iteration,
+which is safe only because of the mutual TLS. The volume with the image cache
+is always kept. The script exports `DOCKER_HOST` and
 `AI_BOX_TEST_DOCKER_HOST` with the daemon's address, and sets `TMPDIR` to the
 folder `/tmp/ai-box-test` (override: `AI_BOX_TEST_ROOT`), which is bind-mounted into the daemon container
 at the same path, so that bind mounts of test folders resolve inside it. The
@@ -1134,7 +1153,8 @@ user's own daemon. It never lists, and only starts, stops and removes those
 two objects.
 
 When the guard is active, `docker.Exec` refuses every call unless
-`DOCKER_HOST` equals `AI_BOX_TEST_DOCKER_HOST`, no Docker context is set, the
+`DOCKER_HOST` equals `AI_BOX_TEST_DOCKER_HOST`, no Docker context is set,
+`DOCKER_TLS_VERIFY` is `1`, `DOCKER_CERT_PATH` is inside the temp folder, the
 address is `tcp://127.0.0.1:<port>`, and the daemon reports the test label.
 A fake docker binary, which the guard recognizes by a handshake flag, needs no
 daemon and is always allowed. The binary end-to-end test sets `AI_BOX_TEST=1`
