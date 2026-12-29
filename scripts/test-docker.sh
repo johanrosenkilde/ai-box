@@ -20,11 +20,13 @@ PORT=${AI_BOX_TEST_DOCKER_PORT:-23750}
 IMAGE=${AI_BOX_TEST_DIND_IMAGE:-docker:dind}
 LABEL=ai-box-test-daemon=1
 
-# All files of the tests live under one folder of the temp folder. It is
-# mounted into the daemon container at the same path, so that bind mounts of
-# test folders resolve inside the test daemon.
-ROOT="$(cd "${TMPDIR:-/tmp}" && pwd -P)/ai-box-test"
-mkdir -p "$ROOT"
+# All files of the tests live under one folder, which becomes the temp folder
+# of the tests. It is mounted into the daemon container at the same path, so
+# that bind mounts of test folders resolve inside the test daemon. The folder is
+# short because tmux socket paths have a length limit of about 100 bytes.
+ROOT="${AI_BOX_TEST_ROOT:-/tmp/ai-box-test}"
+mkdir -p -m 700 "$ROOT"
+ROOT="$(cd "$ROOT" && pwd -P)"
 
 case "$1" in
 stop)

@@ -50,6 +50,7 @@ extends = "missing"
 func TestProfilesGolden(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "config.toml"), []byte(profilesConfig), 0o600)
+	testutil.Isolate(t)
 	t.Setenv("AI_BOX_CONFIG", dir)
 	var out, errb bytes.Buffer
 	if code := Execute([]string{"profiles"}, strings.NewReader(""), &out, &errb); code != 0 {
@@ -62,7 +63,7 @@ func TestProfilesGolden(t *testing.T) {
 }
 
 func TestProfilesWithoutConfig(t *testing.T) {
-	t.Setenv("AI_BOX_CONFIG", t.TempDir())
+	testutil.Isolate(t)
 	var out, errb bytes.Buffer
 	if code := Execute([]string{"profiles"}, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())

@@ -1126,8 +1126,9 @@ production.
 daemon listens on `127.0.0.1:23750` without TLS and has the daemon label
 `ai-box-test-daemon=1`. The script exports `DOCKER_HOST` and
 `AI_BOX_TEST_DOCKER_HOST` with the daemon's address, and sets `TMPDIR` to the
-folder `$TMPDIR/ai-box-test`, which is bind-mounted into the daemon container
+folder `/tmp/ai-box-test` (override: `AI_BOX_TEST_ROOT`), which is bind-mounted into the daemon container
 at the same path, so that bind mounts of test folders resolve inside it. The
+folder is short, because tmux socket paths are limited to about 100 bytes. The
 daemon container and its volume are the only objects the script creates on the
 user's own daemon. It never lists, and only starts, stops and removes those
 two objects.
@@ -1140,6 +1141,24 @@ daemon and is always allowed. The binary end-to-end test sets `AI_BOX_TEST=1`
 in the binary's environment, so the binary has the same guard. Tests that call
 the docker binary directly go through `dockerCmd`, which applies the same
 check.
+
+**Folders.** While the guard is active, `paths.FromEnv` refuses a data,
+config or cache folder outside the temp folder (`os.TempDir()`, with symlinks
+resolved, so `/var` and `/private/var` on macOS compare equal). The defaults
+under the real home folder fall outside it, so a test or an `AI_BOX_TEST=1`
+run without the `AI_BOX_*` overrides gets an error. `testguard.UserHomeDir`
+replaces `os.UserHomeDir` in the program and refuses a home folder outside the
+temp folder in the same way.
+
+**Host home.** The Claude adapter reads `~/.claude` and `~/.claude.json` only
+through `HostInfo.Home`. `HostInfo.Check` refuses a home outside the temp
+folder, and the launcher and the adapter call it before they read anything.
+Tests pass a home folder that they created.
+
+**tmux.** Every tmux call of a `tmux.Session` goes through one function, which
+fails while the guard is active unless the server is a named one (`-L`) and
+`TMUX_TMPDIR` in the session's environment is inside the temp folder. The
+default tmux server and the default socket folder are refused.
 
 ## 16. Left out
 

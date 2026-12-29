@@ -15,6 +15,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/mount"
 	"github.com/johanrosenkilde/ai-box/internal/policy"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // HostInfo describes the host the launcher runs on.
@@ -26,6 +27,10 @@ type HostInfo struct {
 	// one. It is used to pre-approve the key and is never stored in full.
 	APIKey string
 }
+
+// Check returns an error when the test guard is active and the home folder is
+// outside the temp folder, so that no test reads the real ~/.claude.
+func (h HostInfo) Check() error { return testguard.CheckPath("host home", h.Home) }
 
 // ImageLayer describes the Dockerfile layer that installs a harness.
 type ImageLayer struct {

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/muesli/termenv"
 
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 	"github.com/johanrosenkilde/ai-box/internal/ui/style"
 )
 
@@ -164,7 +165,7 @@ func Run(in *os.File, out io.Writer, items []Item, opts Options) (*Item, error) 
 	m := New(items, opts)
 	m.SetTheme(style.For(out))
 	if m.opts.Home == "" {
-		m.opts.Home, _ = os.UserHomeDir()
+		m.opts.Home, _ = testguard.UserHomeDir()
 	}
 	final, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {

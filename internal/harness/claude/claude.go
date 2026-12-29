@@ -83,6 +83,9 @@ func (*Adapter) PromptPath() string { return BoxHome + "/.claude/CLAUDE.md" }
 
 // HostPrompt is ~/.claude/CLAUDE.md, whose @ imports are followed.
 func (*Adapter) HostPrompt(host harness.HostInfo) (string, bool) {
+	if host.Check() != nil {
+		return "", false
+	}
 	return filepath.Join(host.Home, ".claude", "CLAUDE.md"), true
 }
 

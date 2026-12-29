@@ -16,6 +16,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/importer"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/repo"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 type mapFlag map[string]string
@@ -31,7 +32,7 @@ func (m mapFlag) Set(v string) error {
 }
 
 func main() {
-	home, err := os.UserHomeDir()
+	home, err := testguard.UserHomeDir()
 	if err != nil {
 		fatal(err)
 	}

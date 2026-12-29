@@ -225,7 +225,7 @@ func TestTmuxRestartWithNewMounts(t *testing.T) {
 	f.l.NewFrontend = func(id string) launch.Frontend {
 		return tmux.New(tmux.Options{
 			Tmux: tmuxBin, Docker: r.Path(), Self: "/usr/bin/true", BoxID: id,
-			Dir: filepath.Join(f.p.RunDir(id), "tmux"), Cwd: f.proj, Env: os.Environ(),
+			Dir: filepath.Join(f.p.RunDir(id), "tmux"), Cwd: f.proj, Env: append(os.Environ(), "TMUX_TMPDIR="+socketDir(t)),
 		})
 	}
 	f.l.TTY = true
@@ -316,4 +316,16 @@ func TestTmuxRestartWithNewMounts(t *testing.T) {
 	if !strings.Contains(f.stderr.String(), "restarting") {
 		t.Errorf("stderr:\n%s", f.stderr)
 	}
+}
+
+// socketDir makes a folder for tmux sockets inside the temp folder, short
+// enough for the socket path limit.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
 }

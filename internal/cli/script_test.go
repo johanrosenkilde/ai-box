@@ -32,6 +32,7 @@ func TestScript(t *testing.T) {
 					return err
 				}
 			}
+			env.Setenv("TMPDIR", w) // the test guard allows folders inside the temp folder
 			env.Setenv("HOME", filepath.Join(w, "home"))
 			env.Setenv("AI_BOX_DATA", filepath.Join(w, "data"))
 			env.Setenv("AI_BOX_CONFIG", filepath.Join(w, "config"))

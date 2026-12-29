@@ -152,6 +152,9 @@ func (l *Launcher) profile(flag string) (*config.Resolved, harness.Adapter, erro
 
 // New creates a box and runs it. It returns the harness's exit code.
 func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
+	if err := l.Host.Check(); err != nil {
+		return 0, err
+	}
 	prof, adapter, err := l.profile(req.Profile)
 	if err != nil {
 		return 0, err
@@ -234,6 +237,9 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 
 // Resume runs an existing box again.
 func (l *Launcher) Resume(ctx context.Context, req ResumeRequest) (int, error) {
+	if err := l.Host.Check(); err != nil {
+		return 0, err
+	}
 	b, err := l.FindBox(req.Box)
 	if err != nil {
 		return 0, err

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // doneChannel is the tmux wait-for channel that the pane's script signals
@@ -69,11 +70,24 @@ func (s *Session) env() []string {
 	return out
 }
 
-// tmux builds a tmux command on the box's private server.
+// tmux builds a tmux command on the box's private server. While the test guard is active, the command fails to start unless it
+// uses a named server in a socket folder inside the temp folder.
 func (s *Session) tmux(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, s.o.Tmux, append([]string{"-L", ServerName(s.o.BoxID)}, args...)...)
 	cmd.Env = s.env()
+	cmd.Err = s.guard()
 	return cmd
+}
+
+// guard is the test guard's check of a tmux call.
+func (s *Session) guard() error {
+	if !testguard.Active() {
+		return nil
+	}
+	if s.o.BoxID == "" {
+		return errors.New("refusing to use the default tmux server: the test guard is active")
+	}
+	return CheckSocketDir(s.env())
 }
 
 // PaneArgv returns the command that the pane runs: a small script that sources
@@ -110,6 +124,9 @@ func EnvFile(env []string) string {
 // Run runs the container in the pane and returns its exit code. The first
 // call starts the tmux server, later calls restart the pane.
 func (s *Session) Run(ctx context.Context, spec docker.RunSpec) (int, error) {
+	if err := testguard.CheckDocker(s.o.Docker); err != nil {
+		return -1, err
+	}
 	if err := os.MkdirAll(s.o.Dir, 0o700); err != nil {
 		return -1, err
 	}

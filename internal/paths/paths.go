@@ -4,6 +4,8 @@ package paths
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // Environment variables that override the default folders.
@@ -36,13 +38,30 @@ func Resolve(home string, getenv func(string) string) Paths {
 	}
 }
 
-// FromEnv resolves the folders from the process environment.
+// Check returns an error when the test guard is active and a folder is
+// outside the temp folder.
+func (p Paths) Check() error {
+	for _, f := range []struct{ what, dir string }{{"data folder", p.Data}, {"config folder", p.Config}, {"cache folder", p.Cache}} {
+		if err := testguard.CheckPath(f.what, f.dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FromEnv resolves the folders from the process environment. While the test
+// guard is active, a folder outside the temp folder is an error, which
+// includes the defaults under the real home folder.
 func FromEnv() (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Paths{}, err
 	}
-	return Resolve(home, os.Getenv), nil
+	p := Resolve(home, os.Getenv)
+	if err := p.Check(); err != nil {
+		return Paths{}, err
+	}
+	return p, nil
 }
 
 // BoxesDir is the folder that holds one subfolder per box.

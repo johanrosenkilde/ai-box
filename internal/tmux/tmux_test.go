@@ -12,6 +12,7 @@ import (
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 	"github.com/johanrosenkilde/ai-box/internal/testutil"
 )
 
@@ -90,7 +91,7 @@ func requireTmux(t *testing.T) string {
 func fakeDocker(t *testing.T, dir string) string {
 	t.Helper()
 	p := filepath.Join(dir, "docker")
-	script := "#!/bin/sh\necho \"ran $*\"\nprintf '%s\\n' \"$*\" >> " + filepath.Join(dir, "calls") + "\nexit \"${FAKE_CODE:-0}\"\n"
+	script := "#!/bin/sh\n[ \"$1\" = " + testguard.FakeFlag + " ] && echo " + testguard.FakeHandshake + " && exit 0\necho \"ran $*\"\nprintf '%s\\n' \"$*\" >> " + filepath.Join(dir, "calls") + "\nexit \"${FAKE_CODE:-0}\"\n"
 	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +104,8 @@ func TestSessionRunsRestartsAndKeepsTheScreenOfAFailure(t *testing.T) {
 	// A short path keeps the tmux socket name valid; the server name is
 	// unique to this test.
 	s := New(Options{
-		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: "/bin/true", BoxID: "test-session-" + filepath.Base(dir),
-		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: os.Environ(),
+		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: "/bin/true", BoxID: "ts" + filepath.Base(dir),
+		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: testEnv(t),
 	})
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -136,8 +137,8 @@ func TestConfigIsLoadedByTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Options{
-		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: self, BoxID: "test-conf-" + filepath.Base(dir),
-		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: os.Environ(),
+		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: self, BoxID: "tc" + filepath.Base(dir),
+		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: testEnv(t),
 	})
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -152,13 +153,13 @@ func TestConfigIsLoadedByTmux(t *testing.T) {
 		}
 		return string(out)
 	}
-	if got := show("show-options", "-gv", "status-left"); !strings.Contains(got, "'"+self+"' internal status test-conf-") {
+	if got := show("show-options", "-gv", "status-left"); !strings.Contains(got, "'"+self+"' internal status tc") {
 		t.Errorf("status-left = %q", got)
 	}
 	if got := show("show-options", "-gv", "status-right"); !strings.Contains(got, "F1 Menu") {
 		t.Errorf("status-right = %q", got)
 	}
-	if got := show("list-keys", "-T", "root", "F1"); !strings.Contains(got, "display-popup") || !strings.Contains(got, "internal menu test-conf-") {
+	if got := show("list-keys", "-T", "root", "F1"); !strings.Contains(got, "display-popup") || !strings.Contains(got, "internal menu tc") {
 		t.Errorf("F1 binding = %q", got)
 	}
 	if out, err := s.tmux(ctx, "list-keys", "-T", "prefix").CombinedOutput(); err == nil && strings.TrimSpace(string(out)) != "" {
@@ -177,9 +178,12 @@ func TestConfigKeepsMouseBindings(t *testing.T) {
 	if err := os.WriteFile(confFile, []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	server := "ai-box-test-mouse-" + filepath.Base(dir)
+	server := "ai-box-tm" + filepath.Base(dir)
+	sockEnv := testEnv(t)
 	run := func(args ...string) string {
-		out, _ := exec.Command(bin, append([]string{"-L", server}, args...)...).CombinedOutput()
+		cmd := exec.Command(bin, append([]string{"-L", server}, args...)...)
+		cmd.Env = sockEnv
+		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
 	run("-f", confFile, "new-session", "-d", "-s", SessionName, "sleep 30")
@@ -198,9 +202,17 @@ func TestConfigKeepsMouseBindings(t *testing.T) {
 	}
 }
 
+// testEnv is the environment of a tmux client with its own socket folder.
+func testEnv(t *testing.T) []string {
+	t.Helper()
+	return append(os.Environ(), "TMUX_TMPDIR="+shortTempDir(t))
+}
+
+// shortTempDir makes a folder for tmux sockets, whose paths are limited in
+// length.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "aibx")
+	d, err := os.MkdirTemp("", "x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,9 +223,8 @@ func shortTempDir(t *testing.T) string {
 func TestCloseRemovesTheSocket(t *testing.T) {
 	tmuxBin := requireTmux(t)
 	dir := t.TempDir()
-	tmp := shortTempDir(t)
-	env := append(os.Environ(), "TMUX_TMPDIR="+tmp)
-	id := "test-sock-" + filepath.Base(dir)
+	env := testEnv(t)
+	id := "tk" + filepath.Base(dir)
 	s := New(Options{
 		Tmux: tmuxBin, Docker: fakeDocker(t, dir), Self: "/bin/true", BoxID: id,
 		Dir: filepath.Join(dir, "tmux"), Cwd: dir, Env: env,

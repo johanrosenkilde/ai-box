@@ -16,6 +16,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/status"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 	"github.com/johanrosenkilde/ai-box/internal/tmux"
 	"github.com/johanrosenkilde/ai-box/internal/transcribe"
 	"github.com/johanrosenkilde/ai-box/internal/ui/menu"
@@ -131,7 +132,7 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 	if err != nil {
 		return menu.Env{}, nil, err
 	}
-	home, err := os.UserHomeDir()
+	home, err := testguard.UserHomeDir()
 	if err != nil {
 		return menu.Env{}, nil, err
 	}

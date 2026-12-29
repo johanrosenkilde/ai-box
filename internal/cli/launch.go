@@ -20,6 +20,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/termutil"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 	"github.com/johanrosenkilde/ai-box/internal/tmux"
 )
 
@@ -202,7 +203,7 @@ func newLauncher(cmd *cobra.Command, plain bool) (*launch.Launcher, error) {
 	for _, w := range cfg.Warnings {
 		fmt.Fprintf(stderr, "warn: %s\n", w)
 	}
-	home, err := os.UserHomeDir()
+	home, err := testguard.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}

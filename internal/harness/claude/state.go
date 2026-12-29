@@ -43,6 +43,9 @@ func EncodePath(p string) string {
 // are trusted (see trustMounts), the MCP settings of the host project folders are copied to
 // their box paths, and the API key, when there is one, is approved.
 func (*Adapter) InitState(stateDir string, b *box.Box, host harness.HostInfo) error {
+	if err := host.Check(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Join(stateDir, ".claude"), 0o755); err != nil {
 		return err
 	}
@@ -159,6 +162,9 @@ func approveKey(cfg map[string]any, key string) {
 // mounts, read-only. Symlinks are replaced by their targets, so skills linked
 // from a dotfiles repository work in the box.
 func (*Adapter) Mounts(lc harness.LaunchContext) ([]mount.Mount, error) {
+	if err := lc.Host.Check(); err != nil {
+		return nil, err
+	}
 	boxClaude := BoxHome + "/.claude"
 	out := []mount.Mount{
 		{Host: filepath.Join(lc.StateDir, ".claude"), Box: boxClaude, Mode: mount.RW, Kind: mount.KindState},

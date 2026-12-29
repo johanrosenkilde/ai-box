@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // SocketDir is the folder where tmux puts the sockets of named servers
@@ -19,6 +21,13 @@ func SocketDir(env []string) string {
 		}
 	}
 	return filepath.Join(tmp, fmt.Sprintf("tmux-%d", os.Getuid()))
+}
+
+// CheckSocketDir returns an error when the test guard is active and the
+// socket folder of the environment is outside the temp folder. That includes
+// the default folder, which belongs to the user's real tmux servers.
+func CheckSocketDir(env []string) error {
+	return testguard.CheckPath("tmux socket folder", SocketDir(env))
 }
 
 // SocketPath is the socket of a box's tmux server.

@@ -48,6 +48,13 @@ choice and keep going.
 | `scripts/test-docker.sh` | Real-Docker tests (`go test -tags docker ./test/integration/...`) against the dedicated test daemon `ai-box-test-dind`. The first run pulls `docker:dind` and builds the images inside it, later runs reuse them. `scripts/test-docker.sh stop` stops the daemon and `reset` removes it and its image cache. Running the tagged tests without the script is refused by the test guard. |
 | `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...`. |
 
+Tests never reach the user's real folders or tmux servers. The test guard
+(design section 15.1) makes `paths`, `tmux` and `HostInfo` refuse anything
+outside the temp folder, so a test that needs a data, config or cache folder, a
+home folder or a tmux socket folder creates it with `t.TempDir()` or
+`testutil.Isolate`. A tmux socket folder is a short folder from
+`os.MkdirTemp("", "x")`, because socket paths are limited to about 100 bytes.
+
 ### 3.2 Fixtures
 
 Fixtures are synthetic. They are never derived from real sessions, because
