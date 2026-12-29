@@ -1110,6 +1110,37 @@ The exec implementation calls the binary in `AI_BOX_DOCKER` (default
 `docker`). Tests use a fake `Runner` in Go, or a fake `docker` binary for
 end-to-end CLI tests. The test layers are described in `docs/plan.md`.
 
+### 15.1 Keeping tests away from real boxes
+
+Development and tests never touch the user's real boxes, data, containers,
+volumes, images or tmux servers. This is enforced in code by the test guard
+(`internal/testguard`), which is active inside every test binary and in any
+process that has `AI_BOX_TEST=1`. It doesn't depend on the label scoping of
+containers (`ai-box.data=<hash>`), which stays as an extra safeguard in
+production.
+
+**Docker.** Real-Docker tests run against a dedicated Docker-in-Docker daemon.
+`scripts/test-docker.sh` starts or reuses the container `ai-box-test-dind`
+(image `docker:dind`, privileged, `/var/lib/docker` on the volume
+`ai-box-test-dind-data` so that image builds are cached between runs). The
+daemon listens on `127.0.0.1:23750` without TLS and has the daemon label
+`ai-box-test-daemon=1`. The script exports `DOCKER_HOST` and
+`AI_BOX_TEST_DOCKER_HOST` with the daemon's address, and sets `TMPDIR` to the
+folder `$TMPDIR/ai-box-test`, which is bind-mounted into the daemon container
+at the same path, so that bind mounts of test folders resolve inside it. The
+daemon container and its volume are the only objects the script creates on the
+user's own daemon. It never lists, and only starts, stops and removes those
+two objects.
+
+When the guard is active, `docker.Exec` refuses every call unless
+`DOCKER_HOST` equals `AI_BOX_TEST_DOCKER_HOST`, no Docker context is set, the
+address is `tcp://127.0.0.1:<port>`, and the daemon reports the test label.
+A fake docker binary, which the guard recognizes by a handshake flag, needs no
+daemon and is always allowed. The binary end-to-end test sets `AI_BOX_TEST=1`
+in the binary's environment, so the binary has the same guard. Tests that call
+the docker binary directly go through `dockerCmd`, which applies the same
+check.
+
 ## 16. Left out
 
 These claude-box features are not part of ai-box: persistent containers

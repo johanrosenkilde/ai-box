@@ -63,6 +63,12 @@ func newBinaryEnv(t *testing.T, bin, configToml string) *binaryEnv {
 		"AI_BOX_CACHE=" + filepath.Join(root, "cache"),
 		"AI_BOX_DOCKER=" + dockerBin,
 		"TERM=dumb",
+		// The binary has the same guard as the test process: it uses only
+		// the test daemon and folders inside the temp folder.
+		"AI_BOX_TEST=1",
+		"TMPDIR=" + os.TempDir(),
+		"DOCKER_HOST=" + os.Getenv("DOCKER_HOST"),
+		"AI_BOX_TEST_DOCKER_HOST=" + os.Getenv("AI_BOX_TEST_DOCKER_HOST"),
 	}
 	return e
 }

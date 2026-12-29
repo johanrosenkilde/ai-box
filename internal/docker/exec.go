@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // EnvBinary names the variable that overrides the docker binary.
@@ -39,6 +41,9 @@ func (e *Exec) binary() string {
 // output runs docker and returns its stdout. A failing command gives an error
 // that contains the trimmed stderr.
 func (e *Exec) output(ctx context.Context, args ...string) (string, string, error) {
+	if err := testguard.CheckDocker(e.binary()); err != nil {
+		return "", "", err
+	}
 	cmd := exec.CommandContext(ctx, e.binary(), args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -65,6 +70,9 @@ func (e *Exec) ImageExists(ctx context.Context, tag string) (bool, error) {
 }
 
 func (e *Exec) Build(ctx context.Context, b BuildSpec) error {
+	if err := testguard.CheckDocker(e.binary()); err != nil {
+		return err
+	}
 	args := []string{"build", "-t", b.Tag}
 	if b.Dockerfile != "" {
 		args = append(args, "-f", b.Dockerfile)
@@ -109,6 +117,9 @@ func (e *Exec) Run(ctx context.Context, s RunSpec, io IO) (int, error) {
 }
 
 func (e *Exec) stream(ctx context.Context, args, env []string, io IO) (int, error) {
+	if err := testguard.CheckDocker(e.binary()); err != nil {
+		return 0, err
+	}
 	cmd := exec.CommandContext(ctx, e.binary(), args...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = io.In, io.Out, io.Err

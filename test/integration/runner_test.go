@@ -32,6 +32,10 @@ func TestRunnerVolumesAndImages(t *testing.T) {
 	if ok, err := r.ImageExists(ctx, "ai-box-no-such-image:0"); err != nil || ok {
 		t.Fatalf("missing image: ok=%v err=%v", ok, err)
 	}
+	// The test daemon starts without images.
+	if out, err := dockerCmd("pull", "-q", "node:lts-bookworm-slim").CombinedOutput(); err != nil {
+		t.Fatalf("pulling the image: %v\n%s", err, out)
+	}
 	if ok, err := r.ImageExists(ctx, "node:lts-bookworm-slim"); err != nil || !ok {
 		t.Fatalf("present image: ok=%v err=%v", ok, err)
 	}

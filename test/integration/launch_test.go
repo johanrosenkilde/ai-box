@@ -23,6 +23,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/status"
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 	"github.com/johanrosenkilde/ai-box/internal/tmux"
 )
 
@@ -198,8 +199,17 @@ func TestGitCredentialHelperIsForGitHubOnly(t *testing.T) {
 
 // dockerOut runs docker and returns its trimmed output.
 func dockerOut(args ...string) string {
-	out, _ := exec.Command("docker", args...).Output()
+	out, _ := dockerCmd(args...).Output()
 	return strings.TrimSpace(string(out))
+}
+
+// dockerCmd is the only way for these tests to call the docker binary
+// directly. It panics unless the daemon is the test daemon.
+func dockerCmd(args ...string) *exec.Cmd {
+	if err := testguard.CheckDocker("docker"); err != nil {
+		panic(err)
+	}
+	return exec.Command("docker", args...)
 }
 
 // TestTmuxRestartWithNewMounts runs a box in a detached tmux session, adds a

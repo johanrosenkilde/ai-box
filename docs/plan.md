@@ -45,7 +45,7 @@ choice and keep going.
 |---|---|
 | `go test ./...` | All unit, contract, golden and CLI script tests. No Docker needed. Must run in under a minute. |
 | `go test ./... -run X -update` | Rewrites golden files for the tests that match `X`. Review the diff before committing. |
-| `AI_BOX_DOCKER_TESTS=1 go test -tags docker ./test/integration/...` | Real-Docker tests. Needs Docker running. |
+| `scripts/test-docker.sh` | Real-Docker tests (`go test -tags docker ./test/integration/...`) against the dedicated test daemon `ai-box-test-dind`. The first run pulls `docker:dind` and builds the images inside it, later runs reuse them. `scripts/test-docker.sh stop` stops the daemon and `reset` removes it and its image cache. Running the tagged tests without the script is refused by the test guard. |
 | `scripts/check.sh` | `gofmt -l` (must print nothing), `go vet ./...`, `go test ./...`. |
 
 ### 3.2 Fixtures
@@ -100,14 +100,15 @@ on any `sk-ant-` string other than `sk-ant-REDACTED`, and on any
    fake records each call as a JSON line in `$FAKEDOCKER_LOG`, and its exit
    codes and outputs can be set through environment variables.
 5. **Integration tests**: `test/integration`, behind the `docker` build tag
-   and `AI_BOX_DOCKER_TESTS=1`. They build the real images and run real
+   and run by `scripts/test-docker.sh`, which sets `AI_BOX_DOCKER_TESTS=1` and
+   points `DOCKER_HOST` at the test daemon (design section 15.1). They build the real images and run real
    containers with the fake harness (`internal/harness/fake`). The fake
    harness is a small shell script in a test image that writes a transcript
    in a simple JSON lines format and exits with a chosen code. Real Claude
    Code or pi runs need an API key and are only done by hand.
 6. **End-to-end tests of the binary**: `test/integration/binary_test.go`
-   builds `cmd/ai-box` and runs it against real Docker with `AI_BOX_*`
-   overrides and temporary folders. One build is the plain binary, which must
+   builds `cmd/ai-box` and runs it against the test daemon with `AI_BOX_*`
+   overrides, `AI_BOX_TEST=1` and temporary folders. One build is the plain binary, which must
    register exactly the `claude` adapter (`ai-box internal harnesses`). The
    other is built with the tag `aiboxfake`, which makes `cmd/ai-box` also
    import the fake adapter, and runs `ai-box new --plain` and

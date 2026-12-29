@@ -17,10 +17,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // Main runs the fake with the given arguments and returns its exit code.
 func Main(args []string) int {
+	if len(args) == 1 && args[0] == testguard.FakeFlag {
+		fmt.Println(testguard.FakeHandshake)
+		return 0
+	}
 	if path := os.Getenv("FAKEDOCKER_LOG"); path != "" {
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			line, _ := json.Marshal(map[string]any{"args": args})
