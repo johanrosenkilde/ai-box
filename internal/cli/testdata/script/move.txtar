@@ -1,0 +1,33 @@
+cd proj
+ai-box new --plain --title mv
+mkdir ../renamed
+mkdir ../other/proj
+
+# A folder with the same name changes only the host path, and --keep-old
+# mounts the old folder under another box path.
+ai-box move mv ../other/proj --keep-old
+stderr 'moved box'
+! stderr 'the box path changed'
+ai-box resume mv
+grep 'source=[^"]*/other/proj,target=/work/proj' $WORK/docker.log
+grep -count=2 '"--workdir","/work/proj"' $WORK/docker.log
+grep 'source=[^"]*/proj,target=/work/[a-z-]+proj' $WORK/docker.log
+
+# A folder with another name changes the box path.
+ai-box move mv ../renamed
+stderr 'the box path changed from /work/proj to /work/renamed'
+ai-box resume mv
+grep -count=1 '"--workdir","/work/renamed"' $WORK/docker.log
+grep 'type=bind,source=[^"]*/renamed,target=/work/renamed' $WORK/docker.log
+ai-box show mv
+stdout '/work/renamed'
+
+# A folder that doesn't exist is refused, and so is a blank box.
+! ai-box move mv ../missing
+stderr 'not a folder'
+ai-box new --plain --blank --title empty
+! ai-box move empty ../renamed
+stderr 'blank'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"

@@ -9,6 +9,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"iter"
 	"os"
@@ -169,7 +170,17 @@ func (*Adapter) Status(stateDir string) (harness.Status, error) {
 	return st, nil
 }
 
-func (*Adapter) Relocate(stateDir, oldBox, newBox string) error { return nil }
+// Relocate only records the move, because the fake's transcripts don't depend
+// on the box path.
+func (*Adapter) Relocate(stateDir, oldBox, newBox string) error {
+	f, err := os.OpenFile(filepath.Join(stateDir, ".fake", "relocations"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "%s %s\n", oldBox, newBox)
+	return err
+}
 
 // StatusHooks makes the fake harness script call ai-box-status.
 func (*Adapter) StatusHooks(harness.LaunchContext) (harness.Contribution, error) {

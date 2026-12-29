@@ -216,3 +216,107 @@ func TestStatusHooksSettingsGolden(t *testing.T) {
 	}
 	testutil.Golden(t, "claude/status-hooks-settings.json", string(c.Files["settings.json"]), nil)
 }
+
+func copyTree(t *testing.T, from, to string) {
+	t.Helper()
+	err := filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, p)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelocateMovesTheSessionAndTheContractStillHolds(t *testing.T) {
+	a := &Adapter{}
+	for _, fx := range contract.LoadFixtures(t, fixturesDir(t)) {
+		t.Run(fx.Name, func(t *testing.T) {
+			state := t.TempDir()
+			copyTree(t, fx.StateDir, state)
+			projects := filepath.Join(state, ".claude", "projects")
+			// A memory folder lives next to the transcripts.
+			mem := filepath.Join(projects, EncodePath("/work/proj"), "memory")
+			os.MkdirAll(mem, 0o755)
+			os.WriteFile(filepath.Join(mem, "MEMORY.md"), []byte("note"), 0o644)
+
+			if err := a.Relocate(state, "/work/proj", "/work/other"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(projects, EncodePath("/work/proj"))); err == nil {
+				t.Error("the old project folder is still there")
+			}
+			if _, err := os.Stat(filepath.Join(projects, EncodePath("/work/other"), "memory", "MEMORY.md")); err != nil {
+				t.Errorf("memory did not move: %v", err)
+			}
+			s, ok, err := a.Session(state)
+			if err != nil || !ok || s.ID != fx.SessionID {
+				t.Fatalf("session = %+v ok=%v err=%v", s, ok, err)
+			}
+			for _, f := range s.Files {
+				if !strings.Contains(f, EncodePath("/work/other")) {
+					t.Errorf("session file %s is not under the new path", f)
+				}
+			}
+			if title, err := a.Title(s); err != nil || title != fx.Title {
+				t.Errorf("title = %q (%v), want %q", title, err, fx.Title)
+			}
+		})
+	}
+}
+
+func TestRelocateKeepsTheSidecarFolder(t *testing.T) {
+	a := &Adapter{}
+	state := t.TempDir()
+	copyTree(t, filepath.Join(fixturesDir(t), "subagents", "state"), state)
+	if err := a.Relocate(state, "/work/proj", "/work/else"); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := a.Session(state)
+	if len(s.Files) != 2 || !strings.HasSuffix(s.Files[1], s.ID) {
+		t.Fatalf("files = %v", s.Files)
+	}
+	if _, err := os.Stat(filepath.Join(s.Files[1], "subagents")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRelocateRefusesWhenTheTargetHasTheSameSession(t *testing.T) {
+	a := &Adapter{}
+	state := t.TempDir()
+	copyTree(t, filepath.Join(fixturesDir(t), "simple", "state"), state)
+	projects := filepath.Join(state, ".claude", "projects")
+	copyTree(t, filepath.Join(projects, EncodePath("/work/proj")), filepath.Join(projects, EncodePath("/work/other")))
+	err := a.Relocate(state, "/work/proj", "/work/other")
+	if err == nil || !strings.Contains(err.Error(), "overwrite") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projects, EncodePath("/work/proj"))); err != nil {
+		t.Error("the source was changed by a refused move")
+	}
+}
+
+func TestRelocateWithoutSessionOrSamePathDoesNothing(t *testing.T) {
+	a := &Adapter{}
+	state := t.TempDir()
+	if err := a.Relocate(state, "/work/a", "/work/b"); err != nil {
+		t.Fatal(err)
+	}
+	copyTree(t, filepath.Join(fixturesDir(t), "simple", "state"), state)
+	if err := a.Relocate(state, "/work/proj", "/work/proj"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := a.Session(state); !ok {
+		t.Error("session lost")
+	}
+}

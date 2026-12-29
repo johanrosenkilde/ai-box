@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -113,9 +115,42 @@ func (*Adapter) Env(lc harness.LaunchContext) map[string]string {
 	return env
 }
 
-// Relocate is implemented with the move command.
+// Relocate moves the project folder of the old box path to the one of the
+// new box path under .claude/projects. That folder holds the transcripts,
+// their sidecar folders and the memory folder. It refuses when the new
+// folder already has an entry of the same name, so a transcript with the same
+// session ID is never overwritten.
 func (*Adapter) Relocate(stateDir, oldBox, newBox string) error {
-	return errors.New("claude: relocating sessions is not implemented yet")
+	if oldBox == newBox {
+		return nil
+	}
+	projects := filepath.Join(stateDir, ".claude", "projects")
+	from := filepath.Join(projects, EncodePath(oldBox))
+	to := filepath.Join(projects, EncodePath(newBox))
+	entries, err := os.ReadDir(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if from == to {
+		return nil
+	}
+	for _, e := range entries {
+		if _, err := os.Lstat(filepath.Join(to, e.Name())); err == nil {
+			return fmt.Errorf("claude: %s already has %s, which the move would overwrite", to, e.Name())
+		}
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.Rename(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.Remove(from)
 }
 
 // StatusHooks generates a settings file whose hooks call ai-box-status. The
