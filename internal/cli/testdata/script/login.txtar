@@ -1,0 +1,30 @@
+# login --status and logout work without a terminal and never show a token.
+! ai-box login fake --status
+stdout 'not logged in; run "ai-box login fake"'
+
+# Logging in needs a terminal.
+! ai-box login fake
+stderr 'needs a terminal'
+
+! ai-box login nosuchharness
+stderr 'unknown harness'
+
+# The api-key kind has no login.
+! ai-box login fake api-key
+stderr 'no login'
+
+# A stored token shows up masked, and logout removes it.
+mkdir data/credentials
+cp stored data/credentials/fake-subscription-default
+ai-box login fake --status
+stdout 'logged in'
+stdout 'tok-SEC…cdef'
+! stdout 'SECRETVALUE'
+
+ai-box logout fake
+stdout 'removed'
+! exists data/credentials/fake-subscription-default
+! ai-box login fake --status
+
+-- stored --
+v1:1798545600:tok-SECRETVALUE-0123456789abcdef

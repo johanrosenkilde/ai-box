@@ -614,7 +614,7 @@ type Adapter interface {
     // Launch
     Command(ctx LaunchContext) []string                 // argv, incl. resume args
     Env(ctx LaunchContext) map[string]string
-    Credentials() []Credential                          // model credentials (section 4.5)
+    CredentialKinds() []CredentialKind                  // ways to authenticate, in "auto" order (section 4.5)
 
     // StatusHooks adds what the harness needs to call ai-box-status on its
     // events: extra argv, env and generated files for the run folder.
@@ -639,9 +639,10 @@ type LaunchContext struct {
     SessionID string        // session to start or resume; fresh UUID for a new box
     Resume    bool          // a session exists and should be continued
     Host      HostInfo
-    // BoxKeys holds the placeholder values that the box gets for each
-    // credential, by Credential.Name. Absent when no key was found.
-    BoxKeys   map[string]string
+    // CredentialKind is the kind that the proxy serves, and BoxToken the
+    // placeholder that the box gets. Both are empty without a proxy.
+    CredentialKind string
+    BoxToken       string
 }
 
 type HostInfo struct {
@@ -650,14 +651,20 @@ type HostInfo struct {
     Platform string        // for example "darwin/arm64"
 }
 
-// Credential is a secret that the harness needs to reach its model provider.
-// The launcher keeps the value and serves a proxy (section 4.5).
-type Credential struct {
-    Name        string // host variable and profile entry, "ANTHROPIC_API_KEY"
+// CredentialKind is one way to authenticate to the model provider, such as an
+// API key or a subscription login. The launcher keeps the value and serves a
+// proxy (section 4.5). docs/credentials.md has the full field list.
+type CredentialKind struct {
+    ID, Label   string // "subscription", "Claude subscription"
+    Env         string // host variable and profile entry; empty when only `ai-box login` provides it
+    Stored      bool   // kept in the credential store
+    Lifetime    time.Duration
     Upstream    string // "https://api.anthropic.com"
     UpstreamEnv string // host variable that replaces Upstream, may be empty
     Header      string // "x-api-key", or "Authorization" for "Bearer <key>"
     Route       Route
+    Unset       []string // variables the box doesn't get
+    Login       *Login
 }
 
 type Route struct {
@@ -714,16 +721,21 @@ prompt asset, and a contract test with fixtures (section 15.3).
   trust prompts. `PrepareLaunch` runs before every container start (launch,
   resume and F1 restart) and sets the trust again for `/work` and the box
   path of every current mount, so mounts added in the F1 menu are trusted.
-  It also approves the box's proxy token (`LaunchContext.BoxKeys`) in
-  `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
+  With an API key it also approves the box's proxy token
+  (`LaunchContext.BoxToken`) in `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
   want to use this API key?". Claude Code records the last 20 characters of a
   key (`slice(-20)` in `cli.js` of release 2.0.30; newer releases are native
   binaries that have the same setting names). The token ends in a fixed
   marker, and approved entries with that marker that don't belong to the
-  current token are removed.
-- **Credential**: `ANTHROPIC_API_KEY`, upstream `https://api.anthropic.com`
-  (replaced by the host's `ANTHROPIC_BASE_URL` when set), header `x-api-key`,
-  base-URL mode with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`.
+  current token are removed. With a subscription it sets
+  `hasCompletedOnboarding`, so that no login screen appears.
+- **Credential kinds**, in the order of `auto`: the Claude subscription (the
+  token of `ai-box login claude`, header `Authorization: Bearer`, the box gets
+  `CLAUDE_CODE_OAUTH_TOKEN`, and `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`
+  are removed from its environment), then the API key (`ANTHROPIC_API_KEY`,
+  header `x-api-key`). Upstream is `https://api.anthropic.com`, replaced by the
+  host's `ANTHROPIC_BASE_URL` when set. Both use base-URL mode with
+  `ANTHROPIC_BASE_URL`.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
   read-write, `.claude.json` at `/home/user/.claude.json` read-write. Shared
   config from the host is mounted read-only on top of the private folder:

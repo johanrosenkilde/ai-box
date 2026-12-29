@@ -3,8 +3,10 @@
 This document designs how ai-box supplies a harness with model credentials of
 more than one kind: provider API keys, as today, and subscription logins such
 as Claude Pro and Max. It extends section 4.5 of `docs/design.md` (the
-credential proxy) and the `Credentials` part of the adapter interface in
-section 6.1. 
+credential proxy) and the `CredentialKinds` part of the adapter interface in
+section 6.1. The subscription kind, the store and the login commands are
+implemented. Renewable credentials and the renewal owner (sections 5.2 and
+5.3) are designed and not built. 
 The rules from section 4.5 stay in force. The real credential never enters the
 container in any form, because the model's shell can read anything the harness
 can read. The container gets a per-box token and the address of a proxy on the
@@ -256,87 +258,45 @@ package harness
 // CredentialKind is one way in which the harness can authenticate to its
 // provider, for example "api-key" or "subscription".
 type CredentialKind struct {
-    ID    string // "api-key", "subscription"; used in config.toml
-    Label string // "Anthropic API key", "Claude subscription"
+    ID, Label string
+    Env       string        // host variable and profile entry; empty for stored-only kinds
+    Stored    bool          // obtained by `ai-box login` and kept in the credential store
+    Lifetime  time.Duration // zero when the value doesn't expire by itself
 
-    // EnvSources are the variables, in the profile's env and then in the
-    // host environment, that can supply the value. Empty for kinds that only
-    // come from `ai-box login`.
-    EnvSources []string // "ANTHROPIC_API_KEY"
-
-    // Login obtains the credential through the provider's own flow. Nil for
-    // kinds that only come from EnvSources.
-    Login LoginFunc
-
-    // Renewable is true when the credential expires and Renew can refresh it.
-    Renewable bool
-    Renew     func(ctx context.Context, c cred.Secret) (cred.Secret, error)
-
-    Upstream Upstream
-    Inject   Injection
-    Box      BoxSide
+    Upstream, UpstreamEnv string
+    Header                string // "x-api-key", or "Authorization" for "Bearer <value>"
+    Route                 Route  // base-URL or intercept mode; KeyEnv receives the box token
+    Unset                 []string // variables the box doesn't get
+    Login                 *Login   // command, instructions, prompt and a shape check
 }
 
-type Upstream struct {
-    URL      string // "https://api.anthropic.com"
-    EnvURL   string // host variable that replaces URL, "ANTHROPIC_BASE_URL"
-    Hostname string // for intercept mode
-}
-
-// Injection is how the proxy puts the real value into a request.
-type Injection struct {
-    Header string // "x-api-key", "Authorization", "x-goog-api-key"
-    Prefix string // "Bearer " for Authorization
-    Extra  func(c cred.Secret) map[string]string // provider headers, e.g. an account ID
-}
-
-// BoxSide is what the container sees.
-type BoxSide struct {
-    Route      Route    // base-URL or intercept mode, as today
-    TokenEnv   string   // receives the box token: "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"
-    Unset      []string // variables removed from the box: "ANTHROPIC_AUTH_TOKEN"
-    // Files are generated from the box token, for harnesses that read a
-    // login file rather than a variable (Codex's auth.json).
-    Files func(boxToken string) (map[string][]byte, error)
-}
-
-// LoginFunc runs the provider's login in env.Container and returns the
-// credential. It never writes the value to the terminal or a log.
-type LoginFunc func(ctx context.Context, env LoginEnv) (cred.Secret, error)
-
-// The adapter interface replaces Credentials() []Credential with:
-//     CredentialKinds() []CredentialKind // in order of preference for "auto"
+// The adapter interface has CredentialKinds() []CredentialKind, in the order
+// of preference for "auto".
 ```
 
 ```go
 package cred
 
-// Ref identifies one stored credential.
-type Ref struct {
-    Harness string // "claude"
-    Kind    string // "subscription"
-    Login   string // "default", or a name for a second account
-}
+type Ref struct{ Harness, Kind, Login string } // Login defaults to "default"
 
 type Secret struct {
-    Value   string    // what the proxy injects
-    Refresh string    // renewable kinds only; never leaves the host
-    Expiry  time.Time // zero when unknown
-    Meta    Meta      // non-secret, shown in messages
-}
-
-type Meta struct {
+    Value   string
     Created time.Time
-    Account string // for example an email, when the login shows one
 }
 
+// Keychain on macOS (through /usr/bin/security), FileStore for tests and
+// systems without a Keychain.
 type Store interface {
     Get(r Ref) (Secret, bool, error)
     Put(r Ref, s Secret) error
     Delete(r Ref) error
-    List() ([]Ref, error) // for `ai-box login --list`; no values
 }
+```
 
+Designed, not built: refreshable values (`Secret.Refresh`, `Expiry`), and an
+`Owner` that renews one credential under a lock across launchers.
+
+```go
 // Owner is the single renewer of one renewable credential across all
 // launchers. Current returns a value valid for at least min, and renews it
 // under a lock file in the cache folder, re-reading the store after taking
@@ -347,10 +307,10 @@ type Owner interface {
 }
 ```
 
-The proxy gets a function in place of a fixed key, `Key func(ctx) (string,
-error)`. For a static kind the function returns a value read at launch, which
-`ai-box login` can replace through the store. For a renewable kind it calls
-`Owner.Current`.
+The proxy can get a function in place of a fixed key (`Config.KeyFunc`). For a
+stored kind the launcher's function reads the store, at most every five
+seconds, so that a new `ai-box login` reaches running proxies. For a renewable
+kind it would call `Owner.Current`.
 
 ### 5.3 Renewal owner
 
@@ -432,18 +392,26 @@ warning: no Claude credential found; the harness will ask for a login inside the
 
 Commands:
 
-- `ai-box login <harness> [<kind>] [--name <login>] [--status]`: obtains and
-  stores a credential. The kind defaults to the adapter's only loginable kind.
+- `ai-box login <harness> [<kind>] [--name <login>]`: obtains and stores a
+  credential. The kind defaults to the adapter's only loginable kind.
+  `--status` shows whether a token is stored, masked, with its creation date
+  and estimated end, and exits with 1 when there is none.
 - `ai-box logout <harness> [<kind>] [--name <login>]`: deletes it from the
   store. It can't revoke a `setup-token` token; the message says so.
-- `ai-box login --list`: lists stored credentials with their metadata, never
-  their values.
+
+The Keychain item has the service `ai-box: <harness> <kind>`, the account
+`<login>`, and the password `v1:<creation time as Unix seconds>:<token>`.
+`ai-box` writes it by giving `security -i` the command on standard input. The
+token therefore never appears in a process list (`-w` with a value would
+show it, and `-w` without one reads from the terminal). The login container
+is `docker run --rm -it` with no mounts and the harness's login command; ai-box
+doesn't read its output.
 
 ## 7. Failure behaviour
 
 | Situation | Behaviour |
 |---|---|
-| Upstream answers 401 to an injected subscription token | The response passes to the harness unchanged. The launcher prints the host-side message once per launch. |
+| Upstream answers 401 to an injected subscription token | The response passes to the harness unchanged. The launcher prints the host-side message once, after the box has ended, because text during the run would land in the harness's terminal. |
 | `ai-box login` runs while boxes use the old token | Running proxies read the new value on their next request. |
 | Token within 30 days of its end | Warning at every launch. |
 | Token past its end | The launch stops for `credential = "subscription"`; `auto` falls through to the next kind with a warning. |
@@ -453,10 +421,10 @@ Commands:
 
 ## 8. Changes to the existing design
 
-- `harness.Credential` becomes `harness.CredentialKind`, and `Credentials()`
-  becomes `CredentialKinds()`.
-- `credproxy.Config.Key` becomes a function, so the value can change while
-  the proxy runs. `SetKey` already covers profile changes.
+- `harness.Credential` became `harness.CredentialKind`, and `Credentials()`
+  became `CredentialKinds()`.
+- `credproxy.Config` has `KeyFunc`, so the value can change while the proxy
+  runs, and `OnUnauthorized`.
 - The Claude adapter approves the box token in `customApiKeyResponses` only
   in API-key mode.
 - A new `internal/cred` package holds the store and, later, the renewal

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/johanrosenkilde/ai-box/internal/testguard"
 )
 
 // SecurityTool is the macOS tool that reads and writes the Keychain.
@@ -36,6 +38,9 @@ func (k Keychain) tool() string {
 }
 
 func (k Keychain) run(stdin string, args ...string) (stdout, stderr string, code int, err error) {
+	if k.File == "" && testguard.Active() {
+		return "", "", 0, errors.New("refusing the default Keychain: the test guard is active")
+	}
 	cmd := exec.CommandContext(context.Background(), k.tool(), args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var so, se bytes.Buffer
