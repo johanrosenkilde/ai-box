@@ -137,3 +137,36 @@ func TestFakeRunner(t *testing.T) {
 		t.Fatalf("calls = %d", n)
 	}
 }
+
+// A real docker binary is refused unless it talks to the test daemon, and a
+// refused call doesn't start the binary at all.
+func TestExecRefusesTheDefaultDaemon(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	bin := filepath.Join(dir, "docker")
+	// The handshake of the test guard runs the binary with a flag that a real
+	// docker rejects.
+	script := "#!/bin/sh\n[ \"$1\" = --ai-box-fake-docker ] && exit 1\ntouch " + marker + "\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("AI_BOX_TEST_DOCKER_HOST", "")
+	r := &Exec{Binary: bin}
+	ctx := context.Background()
+	if _, err := r.ImageExists(ctx, "x"); err == nil {
+		t.Error("ImageExists ran against the default daemon")
+	}
+	if err := r.Build(ctx, BuildSpec{Tag: "x", ContextDir: dir}); err == nil {
+		t.Error("Build ran against the default daemon")
+	}
+	if _, err := r.Run(ctx, RunSpec{Args: []string{"run", "x"}}, IO{}); err == nil {
+		t.Error("Run ran against the default daemon")
+	}
+	if _, err := r.List(ctx, nil); err == nil {
+		t.Error("List ran against the default daemon")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the docker binary was started")
+	}
+}

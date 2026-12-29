@@ -271,3 +271,38 @@ func TestSweepStaleSockets(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionRefusesDefaultTmuxFoldersAndServers(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	mk := func(boxID string, env []string) *Session {
+		return New(Options{Tmux: "tmux", Docker: fakeDocker(t, dir), BoxID: boxID, Dir: dir, Env: env})
+	}
+	good := mk("tx", []string{"TMUX_TMPDIR=" + shortTempDir(t)})
+	if err := good.tmux(ctx, "list-sessions").Err; err != nil {
+		t.Errorf("socket folder in the temp folder: %v", err)
+	}
+	for name, s := range map[string]*Session{
+		"default socket folder": mk("tx", nil),
+		"socket folder outside": mk("tx", []string{"TMUX_TMPDIR=/var/run"}),
+		"default server":        mk("", []string{"TMUX_TMPDIR=" + shortTempDir(t)}),
+	} {
+		if err := s.tmux(ctx, "list-sessions").Err; err == nil || !strings.Contains(err.Error(), "test guard") {
+			t.Errorf("%s: error = %v, want a refusal", name, err)
+		}
+	}
+	if _, err := mk("tx", nil).Run(ctx, docker.RunSpec{Args: []string{"run"}}); err == nil {
+		t.Error("Run started a session in the default socket folder")
+	}
+}
+
+func TestCheckSocketDir(t *testing.T) {
+	if err := CheckSocketDir([]string{"TMUX_TMPDIR=" + shortTempDir(t)}); err != nil {
+		t.Error(err)
+	}
+	for _, env := range [][]string{nil, {"TMUX_TMPDIR=/tmp"}, {"TMUX_TMPDIR="}} {
+		if err := CheckSocketDir(env); err == nil {
+			t.Errorf("accepted %v", env)
+		}
+	}
+}

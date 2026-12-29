@@ -1160,6 +1160,16 @@ fails while the guard is active unless the server is a named one (`-L`) and
 `TMUX_TMPDIR` in the session's environment is inside the temp folder. The
 default tmux server and the default socket folder are refused.
 
+**Guard tests.** `internal/testguard`, `internal/paths`, `internal/tmux`,
+`internal/docker` and the Claude adapter have unit tests that show each
+refusal above, and `cmd/ai-box` has a test that builds the program and shows
+that `AI_BOX_TEST=1` turns the guard on in a process that isn't a test binary.
+`scripts/check.sh` runs the unit tests with `HOME` set to a sandbox folder
+that contains sentinel files at the default places of the data, config and
+cache folders and of the host's `~/.claude`. It fails when a test changed or
+created anything in the sandbox, which is what a test would do that reached
+for a default folder.
+
 ## 16. Left out
 
 These claude-box features are not part of ai-box: persistent containers

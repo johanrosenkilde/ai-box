@@ -199,3 +199,20 @@ func TestPrepareLaunchTrustsCurrentMounts(t *testing.T) {
 		t.Errorf("mode = %v", info.Mode())
 	}
 }
+
+func TestAdapterRefusesAHostHomeOutsideTheTempFolder(t *testing.T) {
+	host := harness.HostInfo{Home: "/home/someone"}
+	b := &box.Box{ID: "x", Primary: box.Mount{Host: t.TempDir(), Box: "/work/p"}}
+	if err := (&Adapter{}).InitState(t.TempDir(), b, host); err == nil {
+		t.Error("InitState read the host's .claude.json")
+	}
+	if _, err := (&Adapter{}).Mounts(harness.LaunchContext{StateDir: t.TempDir(), Host: host}); err == nil {
+		t.Error("Mounts offered the host's .claude folder")
+	}
+	if path, _ := (&Adapter{}).HostPrompt(host); path != "" {
+		t.Errorf("HostPrompt = %q", path)
+	}
+	if err := host.Check(); err == nil || !strings.Contains(err.Error(), "test guard") {
+		t.Errorf("Check = %v", err)
+	}
+}
