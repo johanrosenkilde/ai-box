@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/johanrosenkilde/ai-box/internal/box"
 	"github.com/johanrosenkilde/ai-box/internal/config"
+	"github.com/johanrosenkilde/ai-box/internal/cred"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
 	"github.com/johanrosenkilde/ai-box/internal/github"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
@@ -54,6 +56,10 @@ type Launcher struct {
 	// Git runs git on the host in dir and returns its output. The default
 	// runs the git command.
 	Git func(ctx context.Context, dir string, args ...string) (string, error)
+
+	// Creds holds the credentials that `ai-box login` obtained. When nil,
+	// there are none.
+	Creds cred.Store
 
 	// Prompter asks about missing mounts on resume. When nil, a missing
 	// mount is an error.
@@ -134,10 +140,13 @@ type launch struct {
 	// active is set once the conversation of a stealth box has started, so
 	// that a restart resumes it.
 	active bool
-	// creds are the credential proxies of this launch, by credential name.
-	creds map[string]*credState
-	// noKeyWarned holds the credentials that the launch warned about.
-	noKeyWarned map[string]bool
+	// cred is the credential proxy of this launch. It is nil when the box has
+	// no proxy.
+	cred *credState
+	// refused is set when the provider refused a stored credential.
+	refused atomic.Bool
+	// credWarned holds the credential messages that the launch printed.
+	credWarned map[string]bool
 	// host is the name under which containers reach the host.
 	host string
 }
@@ -557,6 +566,7 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 			continue
 		}
 		closeFrontend()
+		ln.reportRefusal(l)
 		l.finish(ln, spec.Name, code, runErr)
 		if runErr != nil {
 			return 0, runErr
@@ -598,7 +608,7 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 	if err := l.startCredentials(ctx, ln); err != nil {
 		return LaunchSpec{}, lc, err
 	}
-	lc.BoxKeys = ln.boxKeys()
+	lc.CredentialKind, lc.BoxToken = ln.boxCredential()
 	l.RefreshRepo(ctx, b)
 	if err := ln.adapter.PrepareLaunch(lc); err != nil {
 		return LaunchSpec{}, lc, fmt.Errorf("preparing the harness state: %w", err)
@@ -637,11 +647,12 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 		adapterEnv[k] = v
 	}
 	command := withHookArgs(ln.adapter.Command(lc), ln.contrib.Args)
+	unset := ln.credentialUnset()
 
 	spec, err := BuildSpec(Input{
 		Box: b, Profile: ln.prof, Policy: ln.pol, Image: res.Tag, Mounts: mounts,
 		Command: command, TTY: l.TTY, HostEnv: l.HostEnv, Secrets: ln.secrets,
-		AdapterEnv: adapterEnv, Extra: extraEnv, UID: l.Host.UID, GID: l.Host.GID,
+		AdapterEnv: adapterEnv, Unset: unset, Extra: extraEnv, UID: l.Host.UID, GID: l.Host.GID,
 		Scope: l.Scope(),
 	})
 	return spec, lc, err

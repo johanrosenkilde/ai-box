@@ -365,6 +365,7 @@ Profile keys:
 | `mounts` | Mount entries (section 4.2). |
 | `prompt` | Prompt fragments (section 5). |
 | `custom_dockerfile` | Extra image layer (section 8). `~` is expanded; relative paths are relative to the config folder. |
+| `credential` | `auto` (default), `none`, or a credential kind of the harness (`api-key`, `subscription`). See `docs/credentials.md`. |
 | `privileged` | `true` runs the container with `--privileged`. |
 | `docker_run_args` | Extra `docker run` arguments. |
 | `update_interval` | Overrides the top-level value. |

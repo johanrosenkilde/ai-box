@@ -224,7 +224,7 @@ func TestPrepareLaunchApprovesTheTokenAndDropsOldOnes(t *testing.T) {
 	start := `{"customApiKeyResponses":{"approved":["theusersown1234567890",` + strconvQuote(old[len(old)-20:]) + `],"rejected":["x"]}}`
 	os.WriteFile(filepath.Join(state, ".claude.json"), []byte(start), 0o600)
 	b := &box.Box{Primary: box.Mount{Host: "/h/x", Box: "/work/x", Mode: "rw"}}
-	lc := harness.LaunchContext{Box: b, StateDir: state, BoxKeys: map[string]string{KeyEnv: tok}}
+	lc := harness.LaunchContext{Box: b, StateDir: state, CredentialKind: KindAPIKey, BoxToken: tok}
 	for i := 0; i < 2; i++ {
 		if err := (&Adapter{}).PrepareLaunch(lc); err != nil {
 			t.Fatal(err)
@@ -245,3 +245,62 @@ func TestPrepareLaunchApprovesTheTokenAndDropsOldOnes(t *testing.T) {
 }
 
 func strconvQuote(s string) string { return `"` + s + `"` }
+
+func TestPrepareLaunchInSubscriptionModeApprovesNoKeyAndSkipsOnboarding(t *testing.T) {
+	state := t.TempDir()
+	old, _ := credproxy.NewToken()
+	tok, _ := credproxy.NewToken()
+	start := `{"customApiKeyResponses":{"approved":["theusersown1234567890",` + strconvQuote(old[len(old)-20:]) + `]}}`
+	os.WriteFile(filepath.Join(state, ".claude.json"), []byte(start), 0o600)
+	b := &box.Box{Primary: box.Mount{Host: "/h/x", Box: "/work/x", Mode: "rw"}}
+	lc := harness.LaunchContext{Box: b, StateDir: state, CredentialKind: KindSubscription, BoxToken: tok}
+	if err := (&Adapter{}).PrepareLaunch(lc); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readJSON(t, filepath.Join(state, ".claude.json"))
+	resp := cfg["customApiKeyResponses"].(map[string]any)
+	if !reflect.DeepEqual(resp["approved"], []any{"theusersown1234567890"}) {
+		t.Errorf("approved = %v", resp["approved"])
+	}
+	if cfg["hasCompletedOnboarding"] != true {
+		t.Errorf("hasCompletedOnboarding = %v", cfg["hasCompletedOnboarding"])
+	}
+	if strings.Contains(readFile(t, filepath.Join(state, ".claude.json")), tok) {
+		t.Error("the token was written")
+	}
+}
+
+func TestCredentialKinds(t *testing.T) {
+	kinds := (&Adapter{}).CredentialKinds()
+	if len(kinds) != 2 || kinds[0].ID != KindSubscription || kinds[1].ID != KindAPIKey {
+		t.Fatalf("kinds = %+v", kinds)
+	}
+	sub, key := kinds[0], kinds[1]
+	if sub.Header != "Authorization" || sub.Route.KeyEnv != "CLAUDE_CODE_OAUTH_TOKEN" || !sub.Stored || sub.Env != "" {
+		t.Errorf("subscription = %+v", sub)
+	}
+	if !reflect.DeepEqual(sub.Unset, []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}) {
+		t.Errorf("subscription unsets %v", sub.Unset)
+	}
+	if key.Header != "x-api-key" || key.Route.KeyEnv != "ANTHROPIC_API_KEY" || key.Env != "ANTHROPIC_API_KEY" || key.Stored {
+		t.Errorf("api key = %+v", key)
+	}
+	if sub.Route.BaseURLEnv != "ANTHROPIC_BASE_URL" || key.Route.BaseURLEnv != "ANTHROPIC_BASE_URL" {
+		t.Error("the base URL variable differs")
+	}
+	if got := sub.Login.Command; !reflect.DeepEqual(got, []string{"claude", "setup-token"}) {
+		t.Errorf("login command = %v", got)
+	}
+}
+
+func TestCheckSubscriptionToken(t *testing.T) {
+	good := "tok-oat01-" + strings.Repeat("aB3_-", 10)
+	if err := checkSubscriptionToken(good); err != nil {
+		t.Errorf("good token: %v", err)
+	}
+	for _, bad := range []string{"", "short", good + " extra", good + "\n" + good, "\"" + good + "\""} {
+		if err := checkSubscriptionToken(bad); err == nil || len(bad) > 10 && strings.Contains(err.Error(), bad) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

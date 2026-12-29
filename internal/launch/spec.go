@@ -66,6 +66,9 @@ type Input struct {
 	// AdapterEnv comes from the harness adapter and can't be overridden by
 	// the profile.
 	AdapterEnv map[string]string
+	// Unset lists variables that the container doesn't get, whatever the
+	// profile, the host environment or the adapter set.
+	Unset []string
 	// Extra holds variables that ai-box derives itself, such as the git
 	// identity and the GitHub token.
 	Extra map[string]string
@@ -106,6 +109,9 @@ func BuildSpec(in Input) (LaunchSpec, error) {
 	}
 	for k, v := range in.AdapterEnv {
 		env[k] = v
+	}
+	for _, k := range in.Unset {
+		delete(env, k)
 	}
 	env["HOME"] = config.BoxHome
 	env["AI_BOX_ID"] = in.Box.ID

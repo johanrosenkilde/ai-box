@@ -84,17 +84,42 @@ func (*Adapter) Command(lc harness.LaunchContext) []string {
 	return argv
 }
 
-// FakeKeyEnv is the credential variable of the fake harness. Its upstream
-// comes from FAKE_BASE_URL in the host environment, so tests can point the
-// proxy at a local server.
-const FakeKeyEnv = "FAKE_API_KEY"
+// FakeKeyEnv is the API-key variable of the fake harness, and FakeTokenEnv the
+// variable of its stored subscription token. The upstream comes from
+// FAKE_UPSTREAM in the host environment, so tests can point the proxy at a
+// local server.
+const (
+	FakeKeyEnv   = "FAKE_API_KEY"
+	FakeTokenEnv = "FAKE_OAUTH_TOKEN"
+)
 
-// Credentials declares a key only when the host sets it, which no test does
-// by accident.
-func (*Adapter) Credentials() []harness.Credential {
-	return []harness.Credential{{
-		Name: FakeKeyEnv, Upstream: "https://fake.invalid", UpstreamEnv: "FAKE_UPSTREAM", Header: "x-api-key",
-		Route: harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "FAKE_BASE_URL", KeyEnv: FakeKeyEnv},
+// FakeLifetime is how long a stored fake token lasts.
+const FakeLifetime = 100 * 24 * time.Hour
+
+// CredentialKinds declares a key only when the host sets it, which no test
+// does by accident, and a stored token that exists only when a test stores
+// one.
+func (*Adapter) CredentialKinds() []harness.CredentialKind {
+	route := func(keyEnv string) harness.Route {
+		return harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "FAKE_BASE_URL", KeyEnv: keyEnv}
+	}
+	return []harness.CredentialKind{{
+		ID: "subscription", Label: "fake subscription", Stored: true, Lifetime: FakeLifetime,
+		Upstream: "https://fake.invalid", UpstreamEnv: "FAKE_UPSTREAM", Header: "Authorization",
+		Route: route(FakeTokenEnv), Unset: []string{FakeKeyEnv},
+		Login: &harness.Login{
+			Command: []string{"fake-login"}, Instructions: "fake login", Prompt: "token",
+			Check: func(v string) error {
+				if len(v) < 10 {
+					return errors.New("too short")
+				}
+				return nil
+			},
+		},
+	}, {
+		ID: "api-key", Label: "fake API key", Env: FakeKeyEnv,
+		Upstream: "https://fake.invalid", UpstreamEnv: "FAKE_UPSTREAM", Header: "x-api-key",
+		Route: route(FakeKeyEnv), Unset: []string{FakeTokenEnv},
 	}}
 }
 
