@@ -486,4 +486,53 @@ Decisions by the user:
    token is stored and an estimate of its end. `ai-box logout claude` removes
    it.
 
-Open: account endpoints (fact 1.1, last row). Section 10 records the probe.
+All of section 9's decisions are implemented; the account-endpoint question
+is answered in section 10.
+
+## 10. Probe: which endpoints Claude Code calls
+
+The probe ran the Claude Code 2.1.358 binary of `ai-box-claude:2.1.358-6411333bac82`
+in short-lived containers (`--rm`, no host mounts) on an internal Docker
+network without a route out. A fake server in a second container on that
+network answered `ANTHROPIC_BASE_URL` over plain HTTP. It was also the
+container's DNS server, answered every name with its own address, and served
+HTTPS for the Anthropic hostnames with a throwaway CA that the client trusted.
+So every request, including those that bypass the base URL, reached the fake
+server. `CLAUDE_CODE_OAUTH_TOKEN` held a placeholder box token, and the fake
+server answered HTTPS requests other than `/hello` with 401, as Anthropic does
+for a token it doesn't know. Both `claude -p hi` and an interactive session
+(driven through a pty: a prompt, `/usage`, `/status`) were run.
+
+| Endpoint | Sent to | Authorization |
+|---|---|---|
+| `POST /v1/messages?beta=true` | the base URL | `Bearer` box token, `anthropic-beta` with `oauth-2025-04-20` |
+| `HEAD /api/hello` | the base URL | none |
+| `GET /api/hello` (interactive only) | `api.anthropic.com` | none |
+| `GET /v1/oauth/hello` (interactive only) | `platform.claude.com` | none |
+| `GET /api/claude_cli/bootstrap` | `api.anthropic.com` | `Bearer` box token |
+| `POST /api/eval/sdk-<id>` (feature flags) | `api.anthropic.com` | `Bearer` box token |
+| `GET /api/directory/server-urls` | `api.anthropic.com` | none |
+| `POST /api/event_logging/v2/batch` | `api.anthropic.com` | with and without the box token |
+| `GET /claude-code-releases/plugins/.../latest` (interactive only) | `downloads.claude.ai` | none |
+
+Findings:
+
+- Only inference (`/v1/messages`) and `HEAD /api/hello` follow the base URL.
+  `/api/oauth/profile` and `/api/oauth/usage` were not called at all, also not
+  by `/usage` and `/status`. `/usage` says "No usage limits to show for this
+  sign-in".
+- The other requests go straight to the real hosts. With the box token they
+  get 401 from Anthropic. Claude Code carries on: the prompt gets its answer,
+  and no warning, login screen or "token revoked" message appears in the
+  session. The box token is meaningless to Anthropic, so nothing leaks.
+- These requests are feature flags, the bootstrap data, and telemetry. Stealth
+  boxes already turn off telemetry and non-essential traffic.
+- The interactive start checks reachability of `api.anthropic.com/api/hello`
+  and `platform.claude.com/v1/oauth/hello`. With a `.claude.json` that has
+  `hasCompletedOnboarding`, a failure of that check shows no screen. Without
+  it, the onboarding screen appeared, with a connection error when `/hello`
+  returned 401. ai-box always writes `hasCompletedOnboarding` into the box's
+  `.claude.json`.
+- The base-URL mode is therefore enough for normal use, and intercept mode is
+  not needed for the subscription. Features that need the feature-flag or
+  bootstrap data from Anthropic see defaults.
