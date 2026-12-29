@@ -253,3 +253,23 @@ func TestStealthEntryIsMinimalAndSweptWhenOrphaned(t *testing.T) {
 		t.Fatalf("orphaned entry remains: %v", err)
 	}
 }
+
+func TestPollerActiveWhenTheStateChangedSinceStart(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	p := &Poller{Dir: dir, Now: func() time.Time { return now }}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if p.Active() {
+		t.Error("active right after start")
+	}
+	Write(dir, Status{State: Busy, Since: now.Add(time.Second), Checked: now})
+	if !p.Active() {
+		t.Error("not active while busy")
+	}
+	Write(dir, Status{State: Idle, Since: now.Add(2 * time.Second), Checked: now})
+	if !p.Active() {
+		t.Error("not active after the turn")
+	}
+}

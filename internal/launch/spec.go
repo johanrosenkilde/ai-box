@@ -19,6 +19,11 @@ const (
 	LabelBox     = "ai-box.box"
 	LabelHarness = "ai-box.harness"
 	LabelStealth = "ai-box.stealth"
+	// LabelScope marks the data folder that a container or volume belongs
+	// to. The sweeps only touch objects of their own data folder.
+	LabelScope = "ai-box.data"
+	// LabelLauncherPID is on stealth volumes, for people who inspect them.
+	LabelLauncherPID = "ai-box.launcher-pid"
 )
 
 // ContainerName is the name of the container of a box.
@@ -66,6 +71,9 @@ type Input struct {
 	Extra map[string]string
 
 	UID, GID int
+
+	// Scope is the value of the scope label. Nothing is added when empty.
+	Scope string
 }
 
 // BuildSpec assembles the launch specification.
@@ -124,6 +132,9 @@ func BuildSpec(in Input) (LaunchSpec, error) {
 		},
 		Privileged: in.Profile.Privileged,
 		ExtraArgs:  in.Profile.DockerRunArgs,
+	}
+	if in.Scope != "" {
+		spec.Labels[LabelScope] = in.Scope
 	}
 	for _, k := range sortedKeys(env) {
 		spec.Env = append(spec.Env, EnvVar{k, env[k]})

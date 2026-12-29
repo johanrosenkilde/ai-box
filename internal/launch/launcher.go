@@ -2,6 +2,8 @@ package launch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -108,6 +110,23 @@ type launch struct {
 	started bool
 	contrib harness.Contribution
 	poller  *status.Poller
+
+	// store holds the full box of a stealth launch, in the cache folder.
+	// It is nil for other boxes, which live in the Launcher's Store.
+	store *box.Store
+	// volumeReady is set once the stealth volume exists and is filled.
+	volumeReady bool
+	// active is set once the conversation of a stealth box has started, so
+	// that a restart resumes it.
+	active bool
+}
+
+// boxes is the store that holds the full box of a launch.
+func (l *Launcher) boxes(ln *launch) *box.Store {
+	if ln.store != nil {
+		return ln.store
+	}
+	return l.Store
 }
 
 func (l *Launcher) profile(flag string) (*config.Resolved, harness.Adapter, error) {
@@ -125,9 +144,6 @@ func (l *Launcher) profile(flag string) (*config.Resolved, harness.Adapter, erro
 
 // New creates a box and runs it. It returns the harness's exit code.
 func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
-	if req.Stealth {
-		return 0, fmt.Errorf("%w: stealth boxes are not available yet", ErrUsage)
-	}
 	prof, adapter, err := l.profile(req.Profile)
 	if err != nil {
 		return 0, err
@@ -146,6 +162,7 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 		Title:       req.Title,
 		TitleSource: box.TitleFromHarness,
 		Blank:       req.Blank,
+		Stealth:     req.Stealth,
 		SessionID:   uuid.NewString(),
 		HarnessArgs: req.HarnessArgs,
 	}
@@ -153,9 +170,13 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 		b.TitleSource = box.TitleFromUser
 	}
 	taken := map[string]bool{}
-	if req.Blank {
+	switch {
+	case req.Blank && req.Stealth:
+		// The working folder is in the stealth volume.
+		b.Primary = box.Mount{Box: path(mount.BoxRoot, mount.BlankName), Mode: box.ModeRW}
+	case req.Blank:
 		b.Primary = box.Mount{Host: l.Store.WorkDir(id), Box: path(mount.BoxRoot, mount.BlankName), Mode: box.ModeRW}
-	} else {
+	default:
 		host := l.Cwd
 		b.Primary = box.Mount{Host: host, Box: mount.BoxPath(host, taken), Mode: box.ModeRW}
 	}
@@ -170,6 +191,9 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 		b.Mounts = append(b.Mounts, box.Mount{Host: host, Box: bp, Mode: mode})
 	}
 
+	if req.Stealth {
+		return l.newStealth(ctx, prof, adapter, secrets, b)
+	}
 	created, err := l.Store.Create(b)
 	if err != nil {
 		return 0, err
@@ -308,25 +332,38 @@ func shortAll(ids []string) []string {
 
 func path(parts ...string) string { return strings.Join(parts, "/") }
 
-// sweepContainers removes containers of boxes that no launcher holds.
+// Scope identifies this launcher's data folder in the labels of its
+// containers and volumes.
+func (l *Launcher) Scope() string {
+	sum := sha256.Sum256([]byte(filepath.Clean(l.Paths.Data)))
+	return hex.EncodeToString(sum[:6])
+}
+
+// sweepContainers removes the containers, and the stealth volumes, of boxes
+// that no launcher holds. It only looks at objects with this data folder's
+// scope label.
 func (l *Launcher) sweepContainers(ctx context.Context) {
 	if err := status.Sweep(l.Store, time.Now()); err != nil {
 		l.warnf("cleaning stale status files: %v", err)
 	}
-	cs, err := l.Docker.List(ctx, map[string]string{LabelBox: ""})
+	scope := map[string]string{LabelScope: l.Scope()}
+	cs, err := l.Docker.List(ctx, map[string]string{LabelBox: "", LabelScope: l.Scope()})
 	if err != nil {
 		l.warnf("listing containers: %v", err)
 		return
 	}
 	for _, c := range cs {
-		id := c.Labels[LabelBox]
-		if c.Labels[LabelStealth] == "1" || l.Store.IsRunning(id) {
+		if l.Store.IsRunning(c.Labels[LabelBox]) {
 			continue
 		}
 		if err := l.Docker.Remove(ctx, c.ID); err != nil {
 			l.warnf("removing leftover container %s: %v", c.Name, err)
 		}
+		if c.Labels[LabelStealth] == "1" {
+			l.removeStealthFiles(c.Labels[LabelBox])
+		}
 	}
+	l.sweepStealthVolumes(ctx, scope)
 }
 
 // resolveSecrets resolves the profile's source entries by variable name.
@@ -482,12 +519,17 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 		}
 		if !started {
 			started = true
-			defer l.Store.ClearRunning(b.ID)
+			if !ln.pol.Stealth {
+				defer l.Store.ClearRunning(b.ID)
+			}
 		}
 
 		stop := l.startStatus(ctx, ln, lc)
 		code, runErr := fe.Run(ctx, spec.RunSpec())
 		stop()
+		if ln.poller != nil && ln.poller.Active() {
+			ln.active = true
+		}
 
 		if runErr == nil && ctx.Err() == nil && l.takeRestartRequest(runDir) {
 			l.releaseContainer(spec.Name)
@@ -513,12 +555,24 @@ func (l *Launcher) run(ctx context.Context, ln *launch) (code int, err error) {
 // prepare builds the launch spec for one run of the container.
 func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (LaunchSpec, harness.LaunchContext, error) {
 	b := ln.b
-	stateDir := l.Store.StateDir(b.ID)
+	stateDir := l.boxes(ln).StateDir(b.ID)
 	lc := harness.LaunchContext{
 		Box: b, StateDir: stateDir, RunDir: runDir, Policy: ln.pol, Host: l.Host,
 		SessionID: b.SessionID,
 	}
-	if !ln.isNew {
+	res, err := l.Images.Ensure(ctx, image.Request{Adapter: ln.adapter, Profile: ln.prof, BaseDockerfile: l.Config.BaseDockerfile})
+	if err != nil {
+		return LaunchSpec{}, lc, err
+	}
+	if ln.pol.Stealth {
+		// The conversation lives in the volume, so the host can't look for it.
+		lc.Resume = !ln.isNew && ln.active
+		if ln.volumeReady {
+			if err := l.pullStealthFiles(ctx, ln, res.Tag, stateDir); err != nil {
+				return LaunchSpec{}, lc, err
+			}
+		}
+	} else if !ln.isNew {
 		if s, ok, err := ln.adapter.Session(stateDir); err != nil {
 			return LaunchSpec{}, lc, fmt.Errorf("finding the session: %w", err)
 		} else if ok {
@@ -550,10 +604,10 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 	if err != nil {
 		return LaunchSpec{}, lc, err
 	}
-
-	res, err := l.Images.Ensure(ctx, image.Request{Adapter: ln.adapter, Profile: ln.prof, BaseDockerfile: l.Config.BaseDockerfile})
-	if err != nil {
-		return LaunchSpec{}, lc, err
+	if ln.pol.Stealth {
+		if err := l.syncStealthVolume(ctx, ln, res.Tag, stateDir); err != nil {
+			return LaunchSpec{}, lc, err
+		}
 	}
 
 	adapterEnv := ln.adapter.Env(lc)
@@ -566,6 +620,7 @@ func (l *Launcher) prepare(ctx context.Context, ln *launch, runDir string) (Laun
 		Box: b, Profile: ln.prof, Policy: ln.pol, Image: res.Tag, Mounts: mounts,
 		Command: command, TTY: l.TTY, HostEnv: l.HostEnv, Secrets: ln.secrets,
 		AdapterEnv: adapterEnv, Extra: extraEnv, UID: l.Host.UID, GID: l.Host.GID,
+		Scope: l.Scope(),
 	})
 	return spec, lc, err
 }
@@ -575,8 +630,11 @@ func (l *Launcher) markRunning(ln *launch, container, session string) error {
 	b := ln.b
 	b.LastActiveAt = time.Now().UTC()
 	b.SessionID = session
-	if err := l.Store.Save(b); err != nil {
+	if err := l.boxes(ln).Save(b); err != nil {
 		return err
+	}
+	if ln.pol.Stealth {
+		return nil
 	}
 	return l.Store.WriteRunning(b.ID, box.Running{
 		PID: os.Getpid(), Container: container, StartedAt: time.Now().UTC(), Profile: ln.prof.Name,
@@ -593,7 +651,7 @@ func (l *Launcher) takeRestartRequest(runDir string) bool {
 // reload replaces the box in memory with box.json, which the F1 menu and the
 // status poll change while the box runs.
 func (l *Launcher) reload(ln *launch) error {
-	fresh, err := l.Store.Load(ln.b.ID)
+	fresh, err := l.boxes(ln).Load(ln.b.ID)
 	if err != nil {
 		return err
 	}
@@ -649,6 +707,9 @@ func (l *Launcher) finish(ln *launch, container string, code int, runErr error) 
 	}
 
 	l.finishStatus(ln)
+	if ln.pol.Stealth {
+		return
+	}
 	if err := l.reload(ln); err != nil {
 		l.warnf("reading box: %v", err)
 	}

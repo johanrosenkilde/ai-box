@@ -156,7 +156,8 @@ func TestResumeUsesTheSession(t *testing.T) {
 func TestLeftoverContainersAreRemoved(t *testing.T) {
 	r := newRig(t, "")
 	r.fake.Containers = map[string]docker.Container{
-		"old": {ID: "old", Name: "ai-box-old", Labels: map[string]string{LabelBox: "11111111-1111-4111-8111-111111111111"}},
+		"old":     {ID: "old", Name: "ai-box-old", Labels: map[string]string{LabelBox: "11111111-1111-4111-8111-111111111111", LabelScope: r.l.Scope()}},
+		"foreign": {ID: "foreign", Name: "ai-box-foreign", Labels: map[string]string{LabelBox: "22222222-2222-4222-8222-222222222222", LabelScope: "other"}},
 	}
 	if _, err := r.l.New(context.Background(), NewRequest{}); err != nil {
 		t.Fatal(err)
@@ -165,6 +166,9 @@ func TestLeftoverContainersAreRemoved(t *testing.T) {
 	for _, c := range r.fake.CallsTo("Remove") {
 		if c.Args[0] == "old" {
 			found = true
+		}
+		if c.Args[0] == "foreign" {
+			t.Errorf("removed a container of another data folder")
 		}
 	}
 	if !found {

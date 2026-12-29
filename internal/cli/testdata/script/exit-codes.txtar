@@ -9,7 +9,7 @@ stderr 'container got SIGKILL from outside the box \(exit 137\)'
 
 # ai-box's own errors exit with 2.
 env FAKEDOCKER_RUN_EXIT=0
-! ai-box new --stealth
+! ai-box new --plain -m /no/such/folder
 stderr 'error:'
 -- config/config.toml --
 [profiles.default]

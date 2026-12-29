@@ -51,6 +51,10 @@ func (p Paths) BoxesDir() string { return filepath.Join(p.Data, "boxes") }
 // BoxDir is the folder of one box.
 func (p Paths) BoxDir(id string) string { return filepath.Join(p.BoxesDir(), id) }
 
+// StealthDir holds the working data of running stealth boxes: a store with
+// one folder per box. Nothing in it outlives the box.
+func (p Paths) StealthDir() string { return filepath.Join(p.Cache, "stealth") }
+
 // ImagesFile records harness versions and update checks.
 func (p Paths) ImagesFile() string { return filepath.Join(p.Data, "images.json") }
 

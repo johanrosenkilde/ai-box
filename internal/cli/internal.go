@@ -57,7 +57,11 @@ func newInternalStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, err := launch.FindBox(store, args[0])
+			pp, err := paths.FromEnv()
+			if err != nil {
+				return err
+			}
+			b, err := launch.LoadBox(store, pp, args[0])
 			if err != nil {
 				return err
 			}
@@ -109,12 +113,18 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 		return menu.Env{}, nil, err
 	}
 	store := box.NewStore(p.BoxesDir())
-	b, err := launch.FindBox(store, ref)
+	b, err := launch.LoadBox(store, p, ref)
 	if err != nil {
 		return menu.Env{}, nil, err
 	}
 	if !store.IsRunning(b.ID) {
 		return menu.Env{}, nil, fmt.Errorf("box %s is not running", launch.ShortID(b.ID))
+	}
+	// A stealth box keeps its full box in the cache folder, and the data
+	// folder only has the minimal entry.
+	full := store
+	if b.Stealth {
+		full = launch.StealthStore(p)
 	}
 	cfg, err := config.Load(p.Config)
 	if err != nil {
@@ -129,7 +139,7 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 		Home:     home,
 		Profiles: sameHarnessProfiles(cfg, b),
 		SetTitle: func(title string) error {
-			_, err := store.Update(id, func(b *box.Box) {
+			_, err := full.Update(id, func(b *box.Box) {
 				b.Title = title
 				b.TitleSource = box.TitleFromUser
 				if title == "" {
@@ -139,6 +149,9 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 			return err
 		},
 		Transcript: func() (string, error) {
+			if b.Stealth {
+				return "", fmt.Errorf("a stealth box leaves no conversation on the host to write")
+			}
 			a, err := harness.Get(b.Harness)
 			if err != nil {
 				return "", err
@@ -162,7 +175,7 @@ func menuEnv(cmd *cobra.Command, ref string) (menu.Env, *box.Box, error) {
 			return abs, nil
 		},
 		Apply: func(c menu.Change) error {
-			if _, err := store.Update(id, func(b *box.Box) {
+			if _, err := full.Update(id, func(b *box.Box) {
 				b.Mounts = c.Mounts
 				if c.Profile != "" {
 					b.Profile = c.Profile

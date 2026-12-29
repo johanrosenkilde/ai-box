@@ -1,0 +1,25 @@
+# A stealth run leaves no box in the data folder and removes its volume.
+cd proj
+ai-box new --plain --stealth --title secret
+stderr 'harness exited normally \(code 0\)'
+! stderr 'continue with'
+! stderr 'secret'
+
+ai-box ls
+! stdout .
+grep '"args":\["volume","create","--label","ai-box.box=' $WORK/docker.log
+grep '"args":\["volume","rm","-f","ai-box-stealth-' $WORK/docker.log
+grep 'type=volume,source=ai-box-stealth-[0-9a-f-]+,target=/home/user/.fake,volume-subpath=state/.fake' $WORK/docker.log
+grep 'source=[^"]*proj,target=/work/proj,readonly' $WORK/docker.log
+
+# A profile mount that writes to the host is refused.
+! ai-box new --plain --stealth -p writer
+stderr 'stealth'
+-- config/config.toml --
+[profiles.default]
+harness = "fake"
+
+[profiles.writer]
+extends = "default"
+[profiles.writer.mounts]
+"~/w" = { file = "$WORK/home", mode = "rw" }

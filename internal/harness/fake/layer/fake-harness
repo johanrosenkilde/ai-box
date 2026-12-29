@@ -6,6 +6,8 @@
 #   FAKE_SLEEP          seconds to stay alive after the work (default 0)
 #   FAKE_BUSY           seconds to report busy (default 0)
 #   FAKE_STATUS_HOOKS   when 1, call ai-box-status like a real harness hook
+#   FAKE_WRITE          a path to try to create; the outcome ("wrote" or
+#                       "denied") goes to /run/ai-box/status/write-result
 set -u
 dir=$HOME/.fake
 mkdir -p "$dir"
@@ -22,6 +24,10 @@ done
 hooks=${FAKE_STATUS_HOOKS:-0}
 [ "$hooks" = 1 ] && ai-box-status idle
 echo "$mode $session" >> "$dir/invocations"
+if [ -n "${FAKE_WRITE:-}" ]; then
+	if touch "$FAKE_WRITE" 2>/dev/null; then r=wrote; else r=denied; fi
+	echo "$r" > /run/ai-box/status/write-result
+fi
 if [ "${FAKE_BUSY:-0}" != 0 ]; then
 	[ "$hooks" = 1 ] && ai-box-status busy
 	echo busy > "$dir/status"

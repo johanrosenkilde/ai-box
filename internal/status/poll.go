@@ -22,7 +22,8 @@ type Poller struct {
 	// OnChange is called when the state differs from the previous poll.
 	OnChange func(state string, at time.Time)
 
-	last string
+	last  string
+	since time.Time
 }
 
 func (p *Poller) now() time.Time {
@@ -36,6 +37,7 @@ func (p *Poller) now() time.Time {
 func (p *Poller) Start() error {
 	now := p.now()
 	p.last = Idle
+	p.since = now
 	return Write(p.Dir, Status{State: Idle, Since: now, Checked: now, Session: p.Session})
 }
 
@@ -70,6 +72,17 @@ func (p *Poller) Poll() error {
 		}
 	}
 	return nil
+}
+
+// Active reports whether the harness has worked since Start: the file's
+// state changed after Start, or it says busy. A launcher uses it to find out
+// whether a conversation exists that a restart should resume.
+func (p *Poller) Active() bool {
+	cur, ok, err := Read(p.Dir)
+	if err != nil || !ok {
+		return false
+	}
+	return cur.State == Busy || !cur.Since.Equal(p.since)
 }
 
 // Stop writes the stopped state.

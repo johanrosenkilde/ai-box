@@ -699,7 +699,8 @@ or a missing path is an error. A blank box's primary folder is at
   and the working folder of a blank stealth box, live in a Docker volume
   `ai-box-stealth-<id>` labelled `ai-box.box=<id>`, `ai-box.stealth=1` and
   `ai-box.launcher-pid=<pid>`. The volume survives F1 restarts, so a restart
-  continues the same conversation.
+  continues the same conversation: the launcher resumes it when the harness
+  has done any work, which the status file shows.
   A profile mount with mode `rw` writes to the host, so the launch fails with
   an error, also before the existence check. `mount.Plan` rewrites the
   adapter's state mounts into subpaths of the stealth volume (Docker's
@@ -724,9 +725,20 @@ host folders, so the checks don't apply to them.
 | **Blank** | Empty working folder under `boxes/<id>/work`, kept and resumable. A profile `file` mount is an error. | Empty working folder in the stealth volume. Only harness config and explicit mounts reach the host. Nothing recorded. |
 
 Stealth needs a box ID for the container and volume names, but the box is
-never stored beyond its minimal running entry. The launcher takes the box
+never stored beyond its minimal running entry. The full box, with its
+mounts and title, and the initial harness state live in
+`<cache>/stealth/<id>/` while the box runs, so the status bar and the F1
+menu work. The launcher copies the state into the volume with a short
+container that runs as root, and at an F1 restart it copies the files at the
+top of the state (such as Claude Code's `.claude.json`) back out, lets the
+adapter's `PrepareLaunch` change them and copies them in again. The
+conversation never leaves the volume, so the F1 menu can't write a transcript
+in a stealth box. The launcher takes the box
 lock before it creates the entry, so the sweep doesn't remove a new entry. At startup, ai-box removes stealth containers and stealth
 volumes whose launcher is gone, for example after a crash or reboot.
+Containers and volumes also have the label `ai-box.data=<hash of the data
+folder>`, and the sweeps only look at objects with their own data folder's
+hash, so a second data folder (a test, say) never removes another's boxes.
 
 A stealth box still leaves these traces on the host: Docker's disk while the
 box runs, the stealth volume after a crash until the next ai-box start, the
