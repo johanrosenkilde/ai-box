@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -12,8 +13,30 @@ import (
 type HarnessRecord struct {
 	// Version is the installed harness version.
 	Version string `json:"version"`
-	// Checked is when ai-box last asked for the newest version.
+	// Checked is when ai-box last found out the newest version and had
+	// built it, or found that it was installed already.
 	Checked time.Time `json:"checked"`
+	// Attempted is when an update last failed, for example because the
+	// network was down or the build broke.
+	Attempted time.Time `json:"attempted,omitzero"`
+}
+
+// RetryAfter is how long a failed update waits before the next launch
+// starts another one.
+const RetryAfter = 6 * time.Hour
+
+// UpdateDue reports whether a launch should start a background update of the
+// harness. A harness that has no record gets its first build in the
+// foreground, so it is not due here.
+func (s *State) UpdateDue(harness string, now time.Time, interval time.Duration) bool {
+	rec, ok := s.Harnesses[harness]
+	if !ok || rec.Version == "" {
+		return false
+	}
+	if now.Sub(rec.Checked) < interval {
+		return false
+	}
+	return rec.Attempted.IsZero() || now.Sub(rec.Attempted) >= RetryAfter
 }
 
 // State is the content of images.json.
@@ -42,6 +65,30 @@ func LoadState(path string) (*State, error) {
 		st.Tags = map[string][]string{}
 	}
 	return st, nil
+}
+
+// UpdateState loads images.json under a lock that every writer takes, applies
+// fn and saves the result. The launcher and a background update both write
+// the file.
+func UpdateState(path string, fn func(*State)) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	st, err := LoadState(path)
+	if err != nil {
+		return err
+	}
+	fn(st)
+	return st.Save(path)
 }
 
 // Save writes images.json atomically.

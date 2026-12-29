@@ -66,3 +66,9 @@ func (p Paths) RunDir(id string) string { return filepath.Join(p.Cache, "run", i
 
 // BuildDir holds image build contexts.
 func (p Paths) BuildDir() string { return filepath.Join(p.Cache, "build") }
+
+// UpdateLog receives the output of background harness updates.
+func (p Paths) UpdateLog() string { return filepath.Join(p.Cache, "update.log") }
+
+// UpdateLock is held by a running background update.
+func (p Paths) UpdateLock() string { return filepath.Join(p.Cache, "update.lock") }

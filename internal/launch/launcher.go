@@ -62,6 +62,12 @@ type Launcher struct {
 	// Hooks for the parts of a launch that run alongside the container.
 	Status StatusOptions
 
+	// StartUpdate starts a detached background update of a harness. When
+	// nil, no background update starts.
+	StartUpdate func(harness string) error
+	// Clock is the time source of the update checks. The default is time.Now.
+	Clock func() time.Time
+
 	// NewFrontend makes the frontend that runs the containers of a box. When
 	// nil, docker runs in the launcher's own terminal.
 	NewFrontend func(boxID string) Frontend
@@ -75,6 +81,8 @@ type NewRequest struct {
 	Stealth     bool
 	Title       string
 	HarnessArgs []string
+	// Update checks for a new harness version in the foreground first.
+	Update bool
 }
 
 // ResumeRequest is `ai-box resume`.
@@ -153,6 +161,7 @@ func (l *Launcher) New(ctx context.Context, req NewRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	l.updateHarness(ctx, prof, adapter, req.Update)
 
 	id := uuid.NewString()
 	b := box.Box{
@@ -267,6 +276,7 @@ func (l *Launcher) Resume(ctx context.Context, req ResumeRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	l.updateHarness(ctx, prof, adapter, false)
 	ln := &launch{b: b, prof: prof, adapter: adapter, pol: policy.Policy{Blank: b.Blank}, secrets: secrets}
 	return l.run(ctx, ln)
 }

@@ -823,7 +823,10 @@ version and when ai-box last checked for a new one. At launch:
   `ai-box internal update <harness>` process. That process checks the latest
   version, builds the new harness layer, and records it in `images.json` only
   if the build succeeds. The next launch uses it. Output goes to
-  `<cache>/update.log`.
+  `<cache>/update.log`. It builds the profile layers of the harness's
+  profiles with a `custom_dockerfile` too, and holds `<cache>/update.lock`, so
+  only one update runs. After a failed update, `images.json` records the time
+  as `attempted`, and the next launch starts another one after six hours.
 - `--update` checks and builds in the foreground before launching.
 - When offline, ai-box uses the recorded version and warns once.
 

@@ -12,6 +12,7 @@ import (
 	"github.com/johanrosenkilde/ai-box/internal/config"
 	"github.com/johanrosenkilde/ai-box/internal/docker"
 	"github.com/johanrosenkilde/ai-box/internal/harness"
+	"github.com/johanrosenkilde/ai-box/internal/image"
 	"github.com/johanrosenkilde/ai-box/internal/launch"
 	"github.com/johanrosenkilde/ai-box/internal/paths"
 	"github.com/johanrosenkilde/ai-box/internal/status"
@@ -41,7 +42,7 @@ func newInternalCmd() *cobra.Command {
 			return nil
 		},
 	})
-	c.AddCommand(newInternalStatusCmd(), newInternalMenuCmd())
+	c.AddCommand(newInternalStatusCmd(), newInternalMenuCmd(), newInternalUpdateCmd())
 	return c
 }
 
@@ -197,4 +198,53 @@ func sameHarnessProfiles(cfg *config.Config, b *box.Box) []string {
 		}
 	}
 	return out
+}
+
+// newInternalUpdateCmd is the background harness update that a launch starts
+// when the last check is older than the update interval.
+func newInternalUpdateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "update HARNESS",
+		Short: "Check for a new harness version and build it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := paths.FromEnv()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load(p.Config)
+			if err != nil {
+				return err
+			}
+			adapter, err := harness.Get(args[0])
+			if err != nil {
+				return err
+			}
+			release, ok, err := image.TryLock(p.UpdateLock())
+			if err != nil {
+				return err
+			}
+			if !ok {
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s: an update is already running\n", time.Now().Format(time.RFC3339))
+				return nil
+			}
+			defer release()
+			stderr := cmd.ErrOrStderr()
+			fmt.Fprintf(stderr, "%s: checking for a new %s version\n", time.Now().Format(time.RFC3339), adapter.Name())
+			up := &image.Updater{Builder: &image.Builder{Runner: docker.NewExec(), Paths: p, Out: stderr}}
+			var profiles []*config.Resolved
+			for _, n := range cfg.ProfileNames() {
+				if r, err := cfg.Resolve(n); err == nil {
+					profiles = append(profiles, r)
+				}
+			}
+			out, err := up.Update(cmd.Context(), adapter, cfg.BaseDockerfile, profiles)
+			if err != nil {
+				fmt.Fprintf(stderr, "%s: update failed: %v\n", time.Now().Format(time.RFC3339), err)
+				return err
+			}
+			fmt.Fprintf(stderr, "%s: %s is at %s\n", time.Now().Format(time.RFC3339), adapter.Name(), out.Version)
+			return nil
+		},
+	}
 }

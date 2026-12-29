@@ -181,7 +181,7 @@ func TestStealthRunLeavesTheDataFolderEmpty(t *testing.T) {
 	}
 	var left []string
 	filepath.WalkDir(r.p.Data, func(p string, d os.DirEntry, err error) error {
-		if p != r.p.Data && p != r.p.BoxesDir() && p != r.p.ImagesFile() {
+		if p != r.p.Data && p != r.p.BoxesDir() && p != r.p.ImagesFile() && p != r.p.ImagesFile()+".lock" {
 			left = append(left, p)
 		}
 		return nil

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -30,6 +31,7 @@ type newOptions struct {
 	stealth bool
 	title   string
 	plain   bool
+	update  bool
 }
 
 func (o *newOptions) addFlags(cmd *cobra.Command) {
@@ -40,6 +42,7 @@ func (o *newOptions) addFlags(cmd *cobra.Command) {
 	f.BoolVar(&o.stealth, "stealth", false, "leave no trace on the host")
 	f.StringVar(&o.title, "title", "", "set the box title")
 	f.BoolVar(&o.plain, "plain", false, "run without tmux")
+	f.BoolVar(&o.update, "update", false, "check for a new harness version and build it first")
 }
 
 // harnessArgs returns the arguments after `--`, and an error for unknown
@@ -83,7 +86,7 @@ func runNew(cmd *cobra.Command, args []string, o *newOptions) error {
 	}
 	code, err := l.New(cmd.Context(), launch.NewRequest{
 		Profile: o.profile, Mounts: o.mounts, Blank: o.blank, Stealth: o.stealth,
-		Title: o.title, HarnessArgs: hargs,
+		Title: o.title, HarnessArgs: hargs, Update: o.update,
 	})
 	return exitWith(code, err)
 }
@@ -229,13 +232,14 @@ func newLauncher(cmd *cobra.Command, plain bool) (*launch.Launcher, error) {
 		Host: harness.HostInfo{
 			Home: home, UID: os.Getuid(), GID: os.Getgid(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		},
-		GitHub:  github.GH{},
-		HostEnv: hostEnv,
-		Cwd:     cwd,
-		Stdin:   cmd.InOrStdin(),
-		Stdout:  cmd.OutOrStdout(),
-		Stderr:  stderr,
-		TTY:     tty,
+		GitHub:      github.GH{},
+		StartUpdate: startUpdate(p),
+		HostEnv:     hostEnv,
+		Cwd:         cwd,
+		Stdin:       cmd.InOrStdin(),
+		Stdout:      cmd.OutOrStdout(),
+		Stderr:      stderr,
+		TTY:         tty,
 	}
 	if tty && !plain {
 		useTmux(cmd, l, runner)
@@ -269,5 +273,31 @@ func useTmux(cmd *cobra.Command, l *launch.Launcher, runner *docker.Exec) {
 			Dir: filepath.Join(l.Paths.RunDir(id), "tmux"), Cwd: l.Cwd, Env: os.Environ(),
 			Attach: true, Stdin: in, Stdout: cmd.OutOrStdout(), Stderr: stderr,
 		})
+	}
+}
+
+// startUpdate returns the function that starts `ai-box internal update` as a
+// detached process, with its output appended to the update log.
+func startUpdate(p paths.Paths) func(string) error {
+	return func(harnessName string) error {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(p.Cache, 0o755); err != nil {
+			return err
+		}
+		log, err := os.OpenFile(p.UpdateLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		defer log.Close()
+		cmd := exec.Command(self, "internal", "update", harnessName)
+		cmd.Stdout, cmd.Stderr = log, log
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		return cmd.Process.Release()
 	}
 }

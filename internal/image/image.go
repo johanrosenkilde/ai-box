@@ -76,7 +76,8 @@ func (b *Builder) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("reading images.json: %w", err)
 	}
 	var res Result
-	var dirty bool
+	var recorded [][2]string // repository and tag of what this call built
+	var firstVersion *HarnessRecord
 
 	build := func(repo, tag string, spec docker.BuildSpec) error {
 		ok, err := b.Runner.ImageExists(ctx, tag)
@@ -97,7 +98,7 @@ func (b *Builder) Ensure(ctx context.Context, req Request) (Result, error) {
 				b.logf("warn: removing old image %s: %v", old, err)
 			}
 		}
-		dirty = true
+		recorded = append(recorded, [2]string{repo, tag})
 		return nil
 	}
 
@@ -124,8 +125,7 @@ func (b *Builder) Ensure(ctx context.Context, req Request) (Result, error) {
 			if err != nil {
 				return Result{}, fmt.Errorf("finding the %s version: %w", req.Adapter.Name(), err)
 			}
-			st.Harnesses[req.Adapter.Name()] = HarnessRecord{Version: version, Checked: b.now().UTC()}
-			dirty = true
+			firstVersion = &HarnessRecord{Version: version, Checked: b.now().UTC()}
 		}
 	}
 	files, err := layerFiles(layer)
@@ -172,8 +172,18 @@ func (b *Builder) Ensure(ctx context.Context, req Request) (Result, error) {
 		res.Tag = tag
 	}
 
-	if dirty {
-		if err := st.Save(b.Paths.ImagesFile()); err != nil {
+	if len(recorded) > 0 || firstVersion != nil {
+		// Another process may have written images.json meanwhile, so the
+		// changes of this call are applied to the current file.
+		err := UpdateState(b.Paths.ImagesFile(), func(cur *State) {
+			for _, r := range recorded {
+				cur.Record(r[0], r[1], KeepPrevious)
+			}
+			if name := req.Adapter.Name(); firstVersion != nil && cur.Harnesses[name].Version == "" {
+				cur.Harnesses[name] = *firstVersion
+			}
+		})
+		if err != nil {
 			return Result{}, err
 		}
 	}
