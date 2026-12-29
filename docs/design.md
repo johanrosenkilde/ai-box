@@ -482,6 +482,83 @@ Because git reads the file rather than the environment, a later provider can
 broker short-lived, repo-scoped tokens and refresh the file while the box
 runs. Such a provider can use `Repos` to scope its tokens.
 
+### 4.5 Model credentials and the proxy
+
+The harness must reach its model provider, but the real API key must not enter
+the container, where the model's shell could read and send it away. The
+launcher therefore keeps the key and runs an HTTP reverse proxy for the box.
+The container only gets a placeholder and the proxy's address.
+
+**Where the key comes from.** Each adapter declares the credentials it needs
+(section 6.1). For Claude Code that is `ANTHROPIC_API_KEY`. The launcher looks
+for the value in this order: an entry of that name in the profile's `env`
+(any secret source of section 4.2, or a literal), then the host environment of
+the shell that runs `ai-box`. The default case needs no config file and no
+plaintext on disk. The host environment is read for the declared names only,
+so `forward_env` isn't needed for them. A host variable that the adapter names
+as the upstream override (Claude Code: `ANTHROPIC_BASE_URL`) replaces the
+default upstream URL, and in that case the proxy forwards there.
+
+**The proxy.** While a box runs, the launcher serves the proxy on the host,
+bound to `127.0.0.1` on a random port. Binding to loopback is no security
+boundary, because containers reach the host's loopback through
+`host.docker.internal`. The protection is a random token per box:
+
+- The container gets the token in place of the key, in the variable that the
+  adapter names, and the base URL `http://host.docker.internal:<port>` in the
+  adapter's base-URL variable. Whatever the profile or the host environment
+  sets for these two variables is replaced.
+- The proxy rejects every request that doesn't present the token, in
+  `x-api-key` or as `Authorization: Bearer`, with status 401. The comparison
+  takes constant time.
+- It removes both headers, adds the real key in the header that the adapter
+  declares (`x-api-key`, or `Authorization: Bearer <key>`), and forwards the
+  request over HTTPS to the adapter's upstream. Responses are streamed back
+  without buffering, so server-sent events arrive as they are produced.
+- The proxy lives as long as the launcher, across F1 restarts. The token is
+  generated when a box first needs it and stored in the box's data folder as
+  `proxy-token` (mode 0600; a stealth box keeps it in its cache folder, where
+  it is removed with the box). The harness sees the same key on every resume
+  and restart. Storing it is safe, because the token works only through the
+  proxy of that box's running launcher. Imported boxes get one at their first
+  launch. Neither the key nor the token is logged or put in an error message.
+
+A model that can run commands in the box can still use the proxy while the
+box runs and so spend the key's credit, but it can't read the key, and the
+token is useless once the launcher exits.
+
+**Launch message.** The launcher prints the credential in use, for example
+`credential: ANTHROPIC_API_KEY from the host environment (sk-ant-…abcd), via proxy`.
+When no key is found it prints a warning and says that the harness will ask
+for a login. Blank and stealth boxes use the proxy in the same way.
+
+**How the harness is pointed at the proxy.** An adapter's `Route` selects one
+of two modes. Only the first is implemented.
+
+1. *Base-URL mode.* The adapter names an environment variable for the base URL
+   and one for the key. The launcher sets them to the proxy address and the
+   token. This works for every harness that has a base-URL setting.
+2. *Intercept mode (design only).* For a harness that can't override the base
+   URL, the container resolves the provider's hostname to the proxy with
+   `--add-host <hostname>:host-gateway`. The proxy listens on port 443 for the
+   box and terminates TLS with a certificate for that hostname, signed by a
+   per-box CA that the launcher creates. Only the CA certificate, never its
+   key, is written to the run folder and mounted into the container: as an
+   additional trust anchor in the system store (an entrypoint step that runs
+   `update-ca-certificates`) and through `NODE_EXTRA_CA_CERTS` and
+   `SSL_CERT_FILE`. The costs are real: the launcher intercepts TLS (the
+   token still keeps outsiders away, but anything in the container that
+   trusts the CA sees traffic to that hostname as valid), the trust store of
+   the image is modified and different runtimes (Node, Python, Go, curl) read
+   different variables, a harness that pins the provider's certificate fails,
+   and a privileged port or a per-box address is needed for 443. The code has
+   a TODO at the place where this mode plugs in, and the launcher refuses an
+   adapter that asks for it.
+
+Claude Code asks "Do you want to use this API key?" when `ANTHROPIC_API_KEY`
+is set. `PrepareLaunch` approves the placeholder in the box's `.claude.json`
+on every launch, resume and F1 restart (section 6.2).
+
 ## 5. Prompt composition
 
 The harness prompt file is composed from four layers, in this order:
@@ -531,6 +608,7 @@ type Adapter interface {
     // Launch
     Command(ctx LaunchContext) []string                 // argv, incl. resume args
     Env(ctx LaunchContext) map[string]string
+    Credentials() []Credential                          // model credentials (section 4.5)
 
     // StatusHooks adds what the harness needs to call ai-box-status on its
     // events: extra argv, env and generated files for the run folder.
@@ -555,13 +633,32 @@ type LaunchContext struct {
     SessionID string        // session to start or resume; fresh UUID for a new box
     Resume    bool          // a session exists and should be continued
     Host      HostInfo
+    // BoxKeys holds the placeholder values that the box gets for each
+    // credential, by Credential.Name. Absent when no key was found.
+    BoxKeys   map[string]string
 }
 
 type HostInfo struct {
     Home     string
     UID, GID int
     Platform string        // for example "darwin/arm64"
-    APIKey   string        // used to pre-approve the key; never stored in full
+}
+
+// Credential is a secret that the harness needs to reach its model provider.
+// The launcher keeps the value and serves a proxy (section 4.5).
+type Credential struct {
+    Name        string // host variable and profile entry, "ANTHROPIC_API_KEY"
+    Upstream    string // "https://api.anthropic.com"
+    UpstreamEnv string // host variable that replaces Upstream, may be empty
+    Header      string // "x-api-key", or "Authorization" for "Bearer <key>"
+    Route       Route
+}
+
+type Route struct {
+    Mode       RouteMode // RouteBaseURL or RouteIntercept
+    BaseURLEnv string    // base-URL mode: variable for the proxy address
+    KeyEnv     string    // base-URL mode: variable for the placeholder
+    Hostname   string    // intercept mode: the provider's hostname
 }
 
 type Contribution struct {
@@ -606,12 +703,21 @@ prompt asset, and a contract test with fixtures (section 15.3).
   `.claude.json`. `InitState` creates `.claude.json` from the host's file,
   with `/work` and the box path of every mount trusted, per-project MCP
   settings copied from
-  the host project to the box path, and the API key approved when one is set.
-  The copy is kept with the box. Every mounted folder is trusted, because the
+  the host project to the box path. The copy is kept with the box. Every mounted folder is trusted, because the
   mounts decide what the box can reach and that replaces Claude Code's own
   trust prompts. `PrepareLaunch` runs before every container start (launch,
   resume and F1 restart) and sets the trust again for `/work` and the box
   path of every current mount, so mounts added in the F1 menu are trusted.
+  It also approves the box's proxy token (`LaunchContext.BoxKeys`) in
+  `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
+  want to use this API key?". Claude Code records the last 20 characters of a
+  key (`slice(-20)` in `cli.js` of release 2.0.30; newer releases are native
+  binaries that have the same setting names). The token ends in a fixed
+  marker, and approved entries with that marker that don't belong to the
+  current token are removed.
+- **Credential**: `ANTHROPIC_API_KEY`, upstream `https://api.anthropic.com`
+  (replaced by the host's `ANTHROPIC_BASE_URL` when set), header `x-api-key`,
+  base-URL mode with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
   read-write, `.claude.json` at `/home/user/.claude.json` read-write. Shared
   config from the host is mounted read-only on top of the private folder:
@@ -732,8 +838,8 @@ menu work. The launcher copies the state into the volume with a short
 container that runs as root, and at an F1 restart it copies the files at the
 top of the state (such as Claude Code's `.claude.json`) back out, lets the
 adapter's `PrepareLaunch` change them and copies them in again. The
-conversation never leaves the volume, so the F1 menu can't write a transcript
-in a stealth box. The launcher takes the box
+conversation stays in the volume. The F1 menu can write a transcript after a
+warning has been accepted (section 11). The launcher takes the box
 lock before it creates the entry, so the sweep doesn't remove a new entry. At startup, ai-box removes stealth containers and stealth
 volumes whose launcher is gone, for example after a crash or reboot.
 Containers and volumes also have the label `ai-box.data=<hash of the data
@@ -973,10 +1079,21 @@ F1 opens `ai-box internal menu <id>` in a tmux popup:
 | R | Toggle read-only and read-write. The primary folder is always read-write, except in stealth. |
 | P | Choose another profile with the same harness. |
 | N | Set or clear the title. Applies at once. |
-| T | Write a transcript (section 9). |
+| T | Write a transcript (section 9). In a stealth box, a warning box comes first and `y` accepts it. |
 | Enter | Apply staged changes and restart. |
 | ? | Show all keys when the popup is too small for the key help. |
 | Esc, F1, Q | Discard staged changes. |
+
+In a stealth box, T first shows a warning that the conversation will be
+written to the host, which leaves a trace, with the destination path. Only `y`
+accepts it, and Esc cancels. The menu process then copies the box's state out
+of the stealth volume with a short helper container (labelled with the data
+folder's scope, like the container of the volume copy) into a temporary folder
+in the run folder, reads the conversation through the adapter, writes the
+file itself and removes the copy. The file goes to the primary folder on the
+host, the folder that the box was started in. A blank stealth box has no
+primary folder on the host, so the file goes to the folder that the launcher
+was started in.
 
 The menu has a header with the box title, short ID, profile and repo. Below
 it come the mounts as a table (host path, box path, access and a note) and the
