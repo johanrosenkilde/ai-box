@@ -62,6 +62,7 @@ type Item struct {
 	Notes   []string
 	BoxID   string // set after a real import
 	Subject string // what a skipped item is about, when it has no session
+	Folder  string // folder name of a refused transcript, from -work-NAME
 	box     box.Box
 	src     string // transcript path
 	memory  string // memory folder to copy, or ""
@@ -250,7 +251,7 @@ func Plan(ctx context.Context, o Options) ([]Item, error) {
 			continue
 		}
 		for _, t := range orphans {
-			it := Item{Session: t.session}
+			it := Item{Session: t.session, Folder: name, Subject: f}
 			host, ok := o.Maps[name]
 			if !ok {
 				it.Action = ActRefuse
@@ -533,7 +534,7 @@ func transcriptTimes(t transcript) (first, last time.Time) {
 // Print writes the plan, one line per item, and a summary.
 func Print(w io.Writer, res Result, dryRun bool) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	for _, it := range res.Items {
+	for _, it := range ordered(res.Items) {
 		act := strings.ToUpper(it.Action)
 		if dryRun && it.Action == ActImport {
 			act = "WOULD IMPORT"
@@ -566,4 +567,44 @@ func Print(w io.Writer, res Result, dryRun bool) {
 	if dryRun {
 		fmt.Fprintln(w, "Dry run: nothing was written.")
 	}
+}
+
+// ordered sorts items by host path. Items without a host path follow, except
+// refused transcripts, which go right after the last item whose host folder
+// has the same name, so they appear next to the folder they likely belong to.
+func ordered(items []Item) []Item {
+	var hosted, refused, rest []Item
+	for _, it := range items {
+		switch {
+		case it.Host != "":
+			hosted = append(hosted, it)
+		case it.Action == ActRefuse:
+			refused = append(refused, it)
+		default:
+			rest = append(rest, it)
+		}
+	}
+	sort.SliceStable(hosted, func(i, j int) bool { return hosted[i].Host < hosted[j].Host })
+	after := map[int][]Item{} // index in hosted -> refused items following it
+	var unmatched []Item
+	for _, r := range refused {
+		at := -1
+		for i, h := range hosted {
+			if filepath.Base(h.Host) == r.Folder {
+				at = i
+			}
+		}
+		if at < 0 {
+			unmatched = append(unmatched, r)
+			continue
+		}
+		after[at] = append(after[at], r)
+	}
+	out := make([]Item, 0, len(items))
+	for i, h := range hosted {
+		out = append(out, h)
+		out = append(out, after[i]...)
+	}
+	out = append(out, unmatched...)
+	return append(out, rest...)
 }

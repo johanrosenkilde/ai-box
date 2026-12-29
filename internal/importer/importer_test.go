@@ -258,3 +258,22 @@ func TestParseArgs(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+func TestOrderedSortsByPathAndGroupsRefused(t *testing.T) {
+	items := []Item{
+		{Action: ActSkip, Subject: "-Users-x"},
+		{Action: ActImport, Host: "/home/test/zeta"},
+		{Action: ActRefuse, Folder: "alpha", Session: "r1"},
+		{Action: ActImport, Host: "/home/test/b/alpha"},
+		{Action: ActRefuse, Folder: "nowhere", Session: "r2"},
+		{Action: ActSkip, Host: "/home/test/a/alpha"},
+	}
+	var got []string
+	for _, it := range ordered(items) {
+		got = append(got, it.Host+it.Session+it.Subject)
+	}
+	want := []string{"/home/test/a/alpha", "/home/test/b/alpha", "r1", "/home/test/zeta", "r2", "-Users-x"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order:\n got  %v\n want %v", got, want)
+	}
+}
