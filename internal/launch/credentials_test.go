@@ -197,7 +197,7 @@ func TestNoKeyWarnsAndSetsNothing(t *testing.T) {
 	if _, ok := env["FAKE_BASE_URL"]; ok {
 		t.Error("a base URL is set")
 	}
-	if !strings.Contains(r.stderr.String(), "warn: no FAKE_API_KEY found") || !strings.Contains(r.stderr.String(), "ask for a login") {
+	if !strings.Contains(r.stderr.String(), "warn: no fake credential found") || !strings.Contains(r.stderr.String(), "ask for a login") {
 		t.Errorf("stderr = %s", r.stderr)
 	}
 }

@@ -110,13 +110,65 @@ func (*Adapter) Command(lc harness.LaunchContext) []string {
 // KeyEnv is the variable that holds the Anthropic API key.
 const KeyEnv = "ANTHROPIC_API_KEY"
 
-// Credentials is the Anthropic API key. The harness sends it in x-api-key and
-// reads the base URL from ANTHROPIC_BASE_URL.
-func (*Adapter) Credentials() []harness.Credential {
-	return []harness.Credential{{
-		Name: KeyEnv, Upstream: "https://api.anthropic.com", UpstreamEnv: "ANTHROPIC_BASE_URL", Header: "x-api-key",
-		Route: harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "ANTHROPIC_BASE_URL", KeyEnv: KeyEnv},
+// OAuthTokenEnv is the variable that holds a subscription token.
+const OAuthTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
+
+// Credential kinds.
+const (
+	KindSubscription = "subscription"
+	KindAPIKey       = "api-key"
+)
+
+// SubscriptionLifetime is how long a token of `claude setup-token` lasts.
+const SubscriptionLifetime = 365 * 24 * time.Hour
+
+// CredentialKinds are the Claude subscription and the API key, in that order.
+//
+// With a subscription, Claude Code reads the token from CLAUDE_CODE_OAUTH_TOKEN
+// and sends it as a Bearer token, together with the anthropic-beta list that
+// it chooses itself, to ANTHROPIC_BASE_URL. The variables that rank above that
+// token are not passed to the box.
+//
+// With an API key, Claude Code sends the key in x-api-key.
+func (*Adapter) CredentialKinds() []harness.CredentialKind {
+	route := func(keyEnv string) harness.Route {
+		return harness.Route{Mode: harness.RouteBaseURL, BaseURLEnv: "ANTHROPIC_BASE_URL", KeyEnv: keyEnv}
+	}
+	return []harness.CredentialKind{{
+		ID: KindSubscription, Label: "Claude subscription", Stored: true, Lifetime: SubscriptionLifetime,
+		Upstream: "https://api.anthropic.com", UpstreamEnv: "ANTHROPIC_BASE_URL", Header: "Authorization",
+		Route: route(OAuthTokenEnv),
+		Unset: []string{KeyEnv, "ANTHROPIC_AUTH_TOKEN"},
+		Login: &harness.Login{
+			Command: []string{"claude", "setup-token"},
+			Instructions: "Claude Code's own login runs in a throwaway container now. Complete the sign-in in your browser;\n" +
+				"when Claude Code prints a token, copy it. You paste it into ai-box afterwards.",
+			Prompt: "Paste the token (nothing is shown as you type)",
+			Check:  checkSubscriptionToken,
+		},
+	}, {
+		ID: KindAPIKey, Label: "Anthropic API key", Env: KeyEnv,
+		Upstream: "https://api.anthropic.com", UpstreamEnv: "ANTHROPIC_BASE_URL", Header: "x-api-key",
+		Route: route(KeyEnv),
+		Unset: []string{OAuthTokenEnv, "ANTHROPIC_AUTH_TOKEN"},
 	}}
+}
+
+// checkSubscriptionToken accepts what looks like a token of setup-token: one
+// word of at least 40 characters from the alphabet of such tokens.
+func checkSubscriptionToken(v string) error {
+	if len(v) < 40 {
+		return errors.New("that is too short to be a token of `claude setup-token`")
+	}
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.' || r == '~' || r == '+' || r == '/' || r == '=':
+		default:
+			return errors.New("that contains characters that a token of `claude setup-token` doesn't have; paste only the token")
+		}
+	}
+	return nil
 }
 
 // Env turns off telemetry and error reporting in stealth boxes.

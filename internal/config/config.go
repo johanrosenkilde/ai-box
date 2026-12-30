@@ -56,8 +56,11 @@ type Resolved struct {
 	Prompt           Prompt
 	CustomDockerfile string
 	Privileged       bool
-	DockerRunArgs    []string
-	UpdateInterval   time.Duration
+	// Credential is "auto", "none", or the ID of one of the harness's
+	// credential kinds. The launcher checks the kind against the harness.
+	Credential     string
+	DockerRunArgs  []string
+	UpdateInterval time.Duration
 }
 
 // Config is a parsed config file. Profiles are validated when resolved.
@@ -95,6 +98,7 @@ var profileKeys = map[string]bool{
 	"extends": true, "harness": true, "env": true, "forward_env": true,
 	"mounts": true, "prompt": true, "custom_dockerfile": true,
 	"privileged": true, "docker_run_args": true, "update_interval": true,
+	"credential": true,
 }
 
 // DefaultProfileName is the profile used when the config names none.
@@ -447,6 +451,7 @@ func (c *Config) Resolve(name string) (*Resolved, error) {
 		Env:            map[string]Entry{},
 		Mounts:         map[string]Entry{},
 		UpdateInterval: c.UpdateInterval,
+		Credential:     "auto",
 	}
 	r.Forward = appendUnique(nil, BuiltinForward...)
 	apply := func(l layer) {
@@ -500,6 +505,16 @@ func (c *Config) Resolve(name string) (*Resolved, error) {
 				return nil, fmt.Errorf("%s: %w", where, err)
 			}
 			r.CustomDockerfile = c.path(s)
+		}
+		if v, ok := raw["credential"]; ok {
+			s, err := asString(v, "credential")
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", where, err)
+			}
+			if s == "" || strings.Trim(s, "abcdefghijklmnopqrstuvwxyz-") != "" {
+				return nil, fmt.Errorf(`%s: "credential" must be "auto", "none" or a credential kind such as "api-key" or "subscription"`, where)
+			}
+			r.Credential = s
 		}
 		if v, ok := raw["privileged"]; ok {
 			b, ok := v.(bool)

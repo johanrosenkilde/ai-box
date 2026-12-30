@@ -40,6 +40,7 @@ func main() {
 	history := flag.String("history", filepath.Join(home, ".local/share/claude-box/history.json"), "claude-box history.json")
 	projects := flag.String("projects", filepath.Join(home, ".claude/projects"), "Claude Code projects folder")
 	dry := flag.Bool("dry-run", false, "print the plan and write nothing")
+	rewrite := flag.Bool("rewrite-existing", false, "rewrite already imported boxes so that they resume under a new account")
 	flag.Var(maps, "map", "NAME=HOSTPATH for transcripts in -work-NAME without a history entry (repeatable)")
 	flag.Parse()
 
@@ -56,6 +57,19 @@ func main() {
 		Store: box.NewStore(p.BoxesDir()), Adapter: adapter,
 		Host: harness.HostInfo{Home: home, UID: os.Getuid(), GID: os.Getgid()},
 		Git:  repo.ExecGit,
+	}
+	if *rewrite {
+		items, err := importer.RewriteExisting(opts)
+		if err != nil {
+			fatal(err)
+		}
+		importer.PrintRewrite(os.Stdout, items, *dry)
+		for _, it := range items {
+			if it.Action == importer.RwFailed {
+				os.Exit(1)
+			}
+		}
+		return
 	}
 	res, err := importer.Run(context.Background(), opts)
 	if err != nil {

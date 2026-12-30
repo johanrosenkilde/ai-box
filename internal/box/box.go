@@ -70,6 +70,15 @@ type ImportedFrom struct {
 	// box already records.
 	Session string `json:"session,omitempty"`
 	File    string `json:"file,omitempty"`
+	// Rewrite is set once the session's files were rewritten to no longer
+	// depend on the account that created them (section 6.1).
+	Rewrite *Rewrite `json:"new_account_rewrite,omitempty"`
+}
+
+// Rewrite records that the adapter's rules of that version were applied.
+type Rewrite struct {
+	Rules int       `json:"rules"`
+	At    time.Time `json:"at"`
 }
 
 // Box is a UUID plus its properties, as stored in box.json.

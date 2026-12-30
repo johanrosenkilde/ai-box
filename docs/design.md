@@ -365,6 +365,7 @@ Profile keys:
 | `mounts` | Mount entries (section 4.2). |
 | `prompt` | Prompt fragments (section 5). |
 | `custom_dockerfile` | Extra image layer (section 8). `~` is expanded; relative paths are relative to the config folder. |
+| `credential` | `auto` (default), `none`, or a credential kind of the harness (`api-key`, `subscription`). See `docs/credentials.md`. |
 | `privileged` | `true` runs the container with `--privileged`. |
 | `docker_run_args` | Extra `docker run` arguments. |
 | `update_interval` | Overrides the top-level value. |
@@ -527,6 +528,11 @@ A model that can run commands in the box can still use the proxy while the
 box runs and so spend the key's credit, but it can't read the key, and the
 token is useless once the launcher exits.
 
+**Subscription logins.** Besides API keys, an adapter can accept a
+subscription token that `ai-box login` stored in the Keychain. The proxy
+treats it like a key, with a different header. `docs/credentials.md` is the
+design of the credential kinds, the store and the login commands.
+
 **Launch message.** The launcher prints the credential in use, for example
 `credential: ANTHROPIC_API_KEY from the host environment (sk-ant-…abcd), via proxy`.
 When no key is found it prints a warning and says that the harness will ask
@@ -608,7 +614,7 @@ type Adapter interface {
     // Launch
     Command(ctx LaunchContext) []string                 // argv, incl. resume args
     Env(ctx LaunchContext) map[string]string
-    Credentials() []Credential                          // model credentials (section 4.5)
+    CredentialKinds() []CredentialKind                  // ways to authenticate, in "auto" order (section 4.5)
 
     // StatusHooks adds what the harness needs to call ai-box-status on its
     // events: extra argv, env and generated files for the run folder.
@@ -623,6 +629,13 @@ type Adapter interface {
     // Relocate moves the session so that the harness finds it after the
     // primary folder's box path changes from oldBox to newBox.
     Relocate(stateDir, oldBox, newBox string) error
+
+    // PrepareForNewAccount rewrites the session's files so that they no
+    // longer depend on the account or organization that created them. It
+    // copies each file it changes to o.OriginalsDir first, never replacing an
+    // existing copy. NewAccountRules is the version of the rules.
+    NewAccountRules() int
+    PrepareForNewAccount(s Session, o PrepareOptions) (Prepared, error)
 }
 
 type LaunchContext struct {
@@ -633,9 +646,10 @@ type LaunchContext struct {
     SessionID string        // session to start or resume; fresh UUID for a new box
     Resume    bool          // a session exists and should be continued
     Host      HostInfo
-    // BoxKeys holds the placeholder values that the box gets for each
-    // credential, by Credential.Name. Absent when no key was found.
-    BoxKeys   map[string]string
+    // CredentialKind is the kind that the proxy serves, and BoxToken the
+    // placeholder that the box gets. Both are empty without a proxy.
+    CredentialKind string
+    BoxToken       string
 }
 
 type HostInfo struct {
@@ -644,14 +658,20 @@ type HostInfo struct {
     Platform string        // for example "darwin/arm64"
 }
 
-// Credential is a secret that the harness needs to reach its model provider.
-// The launcher keeps the value and serves a proxy (section 4.5).
-type Credential struct {
-    Name        string // host variable and profile entry, "ANTHROPIC_API_KEY"
+// CredentialKind is one way to authenticate to the model provider, such as an
+// API key or a subscription login. The launcher keeps the value and serves a
+// proxy (section 4.5). docs/credentials.md has the full field list.
+type CredentialKind struct {
+    ID, Label   string // "subscription", "Claude subscription"
+    Env         string // host variable and profile entry; empty when only `ai-box login` provides it
+    Stored      bool   // kept in the credential store
+    Lifetime    time.Duration
     Upstream    string // "https://api.anthropic.com"
     UpstreamEnv string // host variable that replaces Upstream, may be empty
     Header      string // "x-api-key", or "Authorization" for "Bearer <key>"
     Route       Route
+    Unset       []string // variables the box doesn't get
+    Login       *Login
 }
 
 type Route struct {
@@ -695,6 +715,10 @@ Adapters register themselves in `internal/harness` by name. Adding a harness
 means adding a package that implements `Adapter`, its Dockerfile layer and
 prompt asset, and a contract test with fixtures (section 15.3).
 
+`PrepareForNewAccount` exists for sessions that move between accounts, which
+is what the importer does. It writes atomically, refuses symlinks and
+non-regular files, and does nothing on a second run.
+
 ### 6.2 Claude Code
 
 - **Image layer**: `npm install -g @anthropic-ai/claude-code@<version>`,
@@ -708,16 +732,21 @@ prompt asset, and a contract test with fixtures (section 15.3).
   trust prompts. `PrepareLaunch` runs before every container start (launch,
   resume and F1 restart) and sets the trust again for `/work` and the box
   path of every current mount, so mounts added in the F1 menu are trusted.
-  It also approves the box's proxy token (`LaunchContext.BoxKeys`) in
-  `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
+  With an API key it also approves the box's proxy token
+  (`LaunchContext.BoxToken`) in `customApiKeyResponses.approved`, so that Claude Code doesn't ask "Do you
   want to use this API key?". Claude Code records the last 20 characters of a
   key (`slice(-20)` in `cli.js` of release 2.0.30; newer releases are native
   binaries that have the same setting names). The token ends in a fixed
   marker, and approved entries with that marker that don't belong to the
-  current token are removed.
-- **Credential**: `ANTHROPIC_API_KEY`, upstream `https://api.anthropic.com`
-  (replaced by the host's `ANTHROPIC_BASE_URL` when set), header `x-api-key`,
-  base-URL mode with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`.
+  current token are removed. With a subscription it sets
+  `hasCompletedOnboarding`, so that no login screen appears.
+- **Credential kinds**, in the order of `auto`: the Claude subscription (the
+  token of `ai-box login claude`, header `Authorization: Bearer`, the box gets
+  `CLAUDE_CODE_OAUTH_TOKEN`, and `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`
+  are removed from its environment), then the API key (`ANTHROPIC_API_KEY`,
+  header `x-api-key`). Upstream is `https://api.anthropic.com`, replaced by the
+  host's `ANTHROPIC_BASE_URL` when set. Both use base-URL mode with
+  `ANTHROPIC_BASE_URL`.
 - **Mounts**: the private `.claude/` folder at `/home/user/.claude`
   read-write, `.claude.json` at `/home/user/.claude.json` read-write. Shared
   config from the host is mounted read-only on top of the private folder:
@@ -1165,6 +1194,7 @@ has no knowledge of claude-box. The code is in `internal/importer`.
 
 ```
 ai-box-import [--history FILE] [--projects DIR] [--map NAME=HOSTPATH]... [--dry-run]
+ai-box-import --rewrite-existing [--dry-run]
 ```
 
 `--history` defaults to `~/.local/share/claude-box/history.json` and
@@ -1197,6 +1227,24 @@ data folder, so the `AI_BOX_*` overrides apply. The sources are only read.
   run imports nothing.
 - `--dry-run` prints one line per session (action, session, host path, title,
   notes) and a summary, and writes nothing. A real run prints the same.
+
+- The importer calls `PrepareForNewAccount` for every new box, with the
+  originals going to `boxes/<id>/imported/original/`, at their path relative
+  to the state folder. `imported_from.new_account_rewrite` in box.json records
+  the rule version and the time. The Claude rules (version 1) apply to every
+  record whose `message.content` is an array, including the
+  `api-request-blob` records and the subagent transcripts:
+  `thinking` and `redacted_thinking` blocks are removed, because their
+  signatures belong to the organization; the server-side tool blocks
+  (`server_tool_use` and the `*_tool_result` types of server tools) are
+  removed, because they hold encrypted content; the `citations` field of text
+  blocks is removed. A record left with empty content is dropped when only
+  `parentUuid` fields of other records refer to it, and those records then
+  point to its parent. Otherwise it keeps a text block `(omitted)`. All other
+  lines stay byte for byte identical.
+- `ai-box-import --rewrite-existing [--dry-run]` applies the rewrite to boxes
+  that `imported_from` lists and that lack the current rule version. It
+  refuses running boxes and prints one line per box and a summary.
 
 claude-box had no blank boxes, so there is nothing of that kind to import.
 
@@ -1313,8 +1361,7 @@ for a default folder.
 These claude-box features are not part of ai-box: persistent containers
 (`-n`), git worktree support (`-w` and host worktree handling), AWS presets,
 labels, the separate `claude-box-ps` script (replaced by `ls`, `show` and
-`shell`), macOS Keychain lookups, the subscription and MCP OAuth login, cached
+`shell`), macOS Keychain lookups of the host's own logins, the MCP OAuth login, cached
 secrets, `copy` mounts and `adopt`. Copy mounts aren't needed because each box
 has its own writable harness config with the host config mounted read-only on
-top. The secret and token interfaces leave room for the credential features
-later.
+top. The subscription login is described in `docs/credentials.md`.

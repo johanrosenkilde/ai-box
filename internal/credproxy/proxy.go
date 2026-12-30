@@ -46,7 +46,14 @@ type Config struct {
 	// "Authorization", which gets the value "Bearer <key>".
 	Header string
 	Key    string
-	Token  string
+	// KeyFunc, when set, supplies the key of each request in place of Key,
+	// so the key can change while the proxy runs. An empty result falls
+	// back to the last key that was set.
+	KeyFunc func() string
+	Token   string
+	// OnUnauthorized is called when the provider answers 401 to a request
+	// that the proxy forwarded, which means that it refused the key.
+	OnUnauthorized func()
 	// Listen is the address to listen on. The default is 127.0.0.1:0.
 	Listen string
 	// Transport sends the upstream requests. The default is the standard one.
@@ -61,13 +68,15 @@ type Proxy struct {
 	header   string
 	tokenSum [32]byte
 
+	keyFunc func() string
+
 	mu  sync.RWMutex
 	key string
 }
 
 // Start begins serving. The caller closes the proxy when the launcher ends.
 func Start(c Config) (*Proxy, error) {
-	if c.Token == "" || c.Key == "" {
+	if c.Token == "" || (c.Key == "" && c.KeyFunc == nil) {
 		return nil, errors.New("credproxy: token and key are required")
 	}
 	up, err := url.Parse(c.Upstream)
@@ -82,7 +91,7 @@ func Start(c Config) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Proxy{ln: ln, upstream: up, header: c.Header, key: c.Key, tokenSum: sha256.Sum256([]byte(c.Token))}
+	p := &Proxy{ln: ln, upstream: up, header: c.Header, key: c.Key, keyFunc: c.KeyFunc, tokenSum: sha256.Sum256([]byte(c.Token))}
 	if p.header == "" {
 		p.header = "x-api-key"
 	}
@@ -93,6 +102,12 @@ func Start(c Config) (*Proxy, error) {
 			r.Out.Header.Del("X-Api-Key")
 			r.Out.Header.Del("Authorization")
 			p.setKey(r.Out.Header)
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusUnauthorized && c.OnUnauthorized != nil {
+				c.OnUnauthorized()
+			}
+			return nil
 		},
 		FlushInterval: -1,
 		Transport:     c.Transport,
@@ -110,6 +125,12 @@ func (p *Proxy) setKey(h http.Header) {
 	p.mu.RLock()
 	key := p.key
 	p.mu.RUnlock()
+	if p.keyFunc != nil {
+		if k := p.keyFunc(); k != "" {
+			key = k
+			p.SetKey(k)
+		}
+	}
 	if strings.EqualFold(p.header, "Authorization") {
 		h.Set("Authorization", "Bearer "+key)
 	} else {

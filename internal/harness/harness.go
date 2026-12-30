@@ -48,19 +48,53 @@ type Route struct {
 	Hostname string
 }
 
-// Credential is a secret that a harness needs to reach its model provider.
-// The launcher keeps the value and serves a proxy that adds it to requests.
-type Credential struct {
-	// Name is the host variable and the profile entry that hold the key.
-	Name string
+// CredentialKind is one way in which a harness can authenticate to its model
+// provider, for example an API key or a subscription login. The launcher
+// keeps the value and serves a proxy that adds it to requests.
+type CredentialKind struct {
+	// ID is the value of a profile's credential key: "api-key" or
+	// "subscription".
+	ID string
+	// Label is how messages call the kind, for example "Claude subscription".
+	Label string
+	// Env is the host variable and the profile entry that hold the value.
+	// It is empty for a kind that only comes from the credential store.
+	Env string
+	// Stored is true when `ai-box login` obtains the value and the
+	// credential store keeps it.
+	Stored bool
+	// Lifetime is how long a stored value lasts from its creation. It is
+	// zero for a value that doesn't expire by itself.
+	Lifetime time.Duration
 	// Upstream is the provider's base URL. When UpstreamEnv is set and the
 	// host environment has that variable, its value replaces Upstream.
 	Upstream    string
 	UpstreamEnv string
-	// Header carries the key: "x-api-key", or "Authorization", which gets
-	// the value "Bearer <key>".
+	// Header carries the value: "x-api-key", or "Authorization", which gets
+	// the value "Bearer <value>".
 	Header string
 	Route  Route
+	// Unset lists the variables that the box doesn't get, because the
+	// harness would prefer them over the box's own key.
+	Unset []string
+	// Login describes how to obtain a stored value. It is nil for a kind
+	// that has Env only.
+	Login *Login
+}
+
+// Login is how a harness obtains a stored credential in a throwaway
+// container, through the harness's own flow.
+type Login struct {
+	// Command runs in a container of the harness image, with a terminal
+	// and without mounts.
+	Command []string
+	// Instructions are shown before the command starts.
+	Instructions string
+	// Prompt asks the user for the value, which is typed or pasted.
+	Prompt string
+	// Check returns an error when the value can't be a credential of this
+	// kind. It must not put the value into the error.
+	Check func(value string) error
 }
 
 // Check returns an error when the test guard is active and the home folder is
@@ -91,9 +125,12 @@ type LaunchContext struct {
 	// Resume is true when a session exists and should be continued.
 	Resume bool
 	Host   HostInfo
-	// BoxKeys holds the placeholder that the box gets for each credential,
-	// by Credential.Name. A credential without a key has no entry.
-	BoxKeys map[string]string
+	// CredentialKind is the ID of the credential kind that the proxy serves
+	// in this launch. It is empty when the box has no proxy.
+	CredentialKind string
+	// BoxToken is the placeholder that the box gets in place of the
+	// credential. It is empty when the box has no proxy.
+	BoxToken string
 }
 
 // BoxHookDir is where the generated files of a Contribution appear in the
@@ -153,9 +190,9 @@ type Adapter interface {
 	// Launch
 	Command(lc LaunchContext) []string
 	Env(lc LaunchContext) map[string]string
-	// Credentials lists the secrets that the harness needs to reach its
-	// model provider. The launcher serves them through a proxy.
-	Credentials() []Credential
+	// CredentialKinds lists the ways in which the harness can authenticate,
+	// in the order of preference for credential = "auto".
+	CredentialKinds() []CredentialKind
 
 	// StatusHooks adds what the harness needs to call ai-box-status when it
 	// starts and stops working.
@@ -170,6 +207,32 @@ type Adapter interface {
 	// Relocate moves the session so that the harness finds it after the
 	// primary folder's box path changes from oldBox to newBox.
 	Relocate(stateDir, oldBox, newBox string) error
+
+	// NewAccountRules is the version of the rules that PrepareForNewAccount
+	// applies. It increases when the rules change.
+	NewAccountRules() int
+	// PrepareForNewAccount rewrites the session's files so that they no
+	// longer depend on the account or organization that created them.
+	PrepareForNewAccount(s Session, o PrepareOptions) (Prepared, error)
+}
+
+// PrepareOptions are the inputs of Adapter.PrepareForNewAccount.
+type PrepareOptions struct {
+	// StateDir is the box's state folder; the session's files are inside it.
+	StateDir string
+	// OriginalsDir receives a copy of each file before it changes, at the
+	// file's path relative to StateDir. An existing copy is never replaced.
+	OriginalsDir string
+	// DryRun reports what would change and writes nothing.
+	DryRun bool
+}
+
+// Prepared reports what PrepareForNewAccount changed.
+type Prepared struct {
+	Files   int // files rewritten
+	Removed int // blocks removed or neutralised
+	Dropped int // records dropped
+	Kept    int // content blocks kept
 }
 
 var (

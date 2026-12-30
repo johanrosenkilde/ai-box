@@ -233,6 +233,7 @@ func newLauncher(cmd *cobra.Command, plain bool) (*launch.Launcher, error) {
 		Host: harness.HostInfo{
 			Home: home, UID: os.Getuid(), GID: os.Getgid(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		},
+		Creds:       credentialStore(p),
 		GitHub:      github.GH{},
 		StartUpdate: startUpdate(p),
 		HostEnv:     hostEnv,

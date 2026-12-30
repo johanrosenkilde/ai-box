@@ -190,3 +190,66 @@ func TestNewTokenIsUniqueAndMarked(t *testing.T) {
 		t.Errorf("tokens %q %q", a, b)
 	}
 }
+
+func TestBearerUpstreamForwardsTheBetaHeaderUnchanged(t *testing.T) {
+	var got http.Header
+	p, _ := start(t, "Authorization", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	do(t, p, "/v1/messages", map[string]string{
+		"Authorization":  "Bearer " + token,
+		"anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+	})
+	if got.Get("Authorization") != "Bearer "+realKey {
+		t.Errorf("Authorization = %q", got.Get("Authorization"))
+	}
+	if got.Get("anthropic-beta") != "claude-code-20250219,oauth-2025-04-20" {
+		t.Errorf("anthropic-beta = %q", got.Get("anthropic-beta"))
+	}
+}
+
+func TestKeyFuncSuppliesTheKeyOfEachRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Header.Get("Authorization"))
+	}))
+	defer srv.Close()
+	key := "ONE"
+	p, err := Start(Config{Upstream: srv.URL, Header: "Authorization", KeyFunc: func() string { return key }, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	h := map[string]string{"Authorization": "Bearer " + token}
+	if _, body := do(t, p, "/x", h); body != "Bearer ONE" {
+		t.Errorf("body = %q", body)
+	}
+	key = "TWO"
+	if _, body := do(t, p, "/x", h); body != "Bearer TWO" {
+		t.Errorf("body = %q", body)
+	}
+	key = ""
+	if _, body := do(t, p, "/x", h); body != "Bearer TWO" {
+		t.Errorf("an empty result should keep the last key, got %q", body)
+	}
+}
+
+func TestOnUnauthorizedFiresOnUpstream401Only(t *testing.T) {
+	status := 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	n := 0
+	p, err := Start(Config{Upstream: srv.URL, Key: realKey, Token: token, OnUnauthorized: func() { n++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	h := map[string]string{"x-api-key": token}
+	do(t, p, "/x", h)
+	do(t, p, "/x", map[string]string{"x-api-key": "wrong"}) // the proxy's own 401
+	if n != 0 {
+		t.Fatalf("fired %d times without an upstream 401", n)
+	}
+	status = 401
+	do(t, p, "/x", h)
+	if n != 1 {
+		t.Errorf("fired %d times", n)
+	}
+}

@@ -112,9 +112,10 @@ func trustMounts(cfg map[string]any, b *box.Box, hostProjects map[string]any) {
 }
 
 // PrepareLaunch trusts the box paths of the current mounts in the box's
-// .claude.json and approves the box's proxy token as the API key. It runs at
-// every container start, so that mounts added in the F1 menu are trusted
-// after the restart.
+// .claude.json. With an API key it approves the box's proxy token as the key,
+// and with a subscription it marks the onboarding as done, so that no login
+// screen appears. It runs at every container start, so that mounts added in
+// the F1 menu are trusted after the restart.
 func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
 	path := filepath.Join(lc.StateDir, ".claude.json")
 	cfg := map[string]any{}
@@ -128,7 +129,15 @@ func (*Adapter) PrepareLaunch(lc harness.LaunchContext) error {
 		return err
 	}
 	trustMounts(cfg, lc.Box, nil)
-	approveKey(cfg, lc.BoxKeys[KeyEnv])
+	switch lc.CredentialKind {
+	case KindAPIKey:
+		approveKey(cfg, lc.BoxToken)
+	case KindSubscription:
+		approveKey(cfg, "")
+		cfg["hasCompletedOnboarding"] = true
+	default:
+		approveKey(cfg, "")
+	}
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

@@ -3,9 +3,10 @@
 This document designs how ai-box supplies a harness with model credentials of
 more than one kind: provider API keys, as today, and subscription logins such
 as Claude Pro and Max. It extends section 4.5 of `docs/design.md` (the
-credential proxy) and the `Credentials` part of the adapter interface in
-section 6.1. Nothing here is implemented yet.
-
+credential proxy) and the `CredentialKinds` part of the adapter interface in
+section 6.1. The subscription kind, the store and the login commands are
+implemented. Renewable credentials and the renewal owner (sections 5.2 and
+5.3) are designed and not built. 
 The rules from section 4.5 stay in force. The real credential never enters the
 container in any form, because the model's shell can read anything the harness
 can read. The container gets a per-box token and the address of a proxy on the
@@ -202,11 +203,11 @@ API keys as they are.
   image in a throwaway container without mounts. The user completes the
   browser flow; the container can't receive the browser's callback, so the
   user pastes the code that the browser shows, which Claude Code supports.
-  ai-box reads the token from the container's output, stores it, and doesn't
-  echo it. A fallback, `ai-box login claude --paste`, reads a token from a
-  hidden prompt for users who ran `claude setup-token` on the host.
+  Claude Code then prints the token, and the user pastes it into a hidden
+  prompt of ai-box. ai-box doesn't read the container's output. The same
+  prompt serves users who ran `claude setup-token` on the host.
 - The token is stored in the login Keychain as a generic password with service
-  `ai-box` and account `claude/subscription/<login>`, written and read through
+  `ai-box: claude subscription` and account `default` (the login name), written and read through
   `/usr/bin/security` so that ai-box's own reads don't prompt. Non-secret
   metadata (creation date, account email from the login output when shown)
   goes in the item's comment. On Linux the store is a 0600 file under the
@@ -257,87 +258,45 @@ package harness
 // CredentialKind is one way in which the harness can authenticate to its
 // provider, for example "api-key" or "subscription".
 type CredentialKind struct {
-    ID    string // "api-key", "subscription"; used in config.toml
-    Label string // "Anthropic API key", "Claude subscription"
+    ID, Label string
+    Env       string        // host variable and profile entry; empty for stored-only kinds
+    Stored    bool          // obtained by `ai-box login` and kept in the credential store
+    Lifetime  time.Duration // zero when the value doesn't expire by itself
 
-    // EnvSources are the variables, in the profile's env and then in the
-    // host environment, that can supply the value. Empty for kinds that only
-    // come from `ai-box login`.
-    EnvSources []string // "ANTHROPIC_API_KEY"
-
-    // Login obtains the credential through the provider's own flow. Nil for
-    // kinds that only come from EnvSources.
-    Login LoginFunc
-
-    // Renewable is true when the credential expires and Renew can refresh it.
-    Renewable bool
-    Renew     func(ctx context.Context, c cred.Secret) (cred.Secret, error)
-
-    Upstream Upstream
-    Inject   Injection
-    Box      BoxSide
+    Upstream, UpstreamEnv string
+    Header                string // "x-api-key", or "Authorization" for "Bearer <value>"
+    Route                 Route  // base-URL or intercept mode; KeyEnv receives the box token
+    Unset                 []string // variables the box doesn't get
+    Login                 *Login   // command, instructions, prompt and a shape check
 }
 
-type Upstream struct {
-    URL      string // "https://api.anthropic.com"
-    EnvURL   string // host variable that replaces URL, "ANTHROPIC_BASE_URL"
-    Hostname string // for intercept mode
-}
-
-// Injection is how the proxy puts the real value into a request.
-type Injection struct {
-    Header string // "x-api-key", "Authorization", "x-goog-api-key"
-    Prefix string // "Bearer " for Authorization
-    Extra  func(c cred.Secret) map[string]string // provider headers, e.g. an account ID
-}
-
-// BoxSide is what the container sees.
-type BoxSide struct {
-    Route      Route    // base-URL or intercept mode, as today
-    TokenEnv   string   // receives the box token: "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"
-    Unset      []string // variables removed from the box: "ANTHROPIC_AUTH_TOKEN"
-    // Files are generated from the box token, for harnesses that read a
-    // login file rather than a variable (Codex's auth.json).
-    Files func(boxToken string) (map[string][]byte, error)
-}
-
-// LoginFunc runs the provider's login in env.Container and returns the
-// credential. It never writes the value to the terminal or a log.
-type LoginFunc func(ctx context.Context, env LoginEnv) (cred.Secret, error)
-
-// The adapter interface replaces Credentials() []Credential with:
-//     CredentialKinds() []CredentialKind // in order of preference for "auto"
+// The adapter interface has CredentialKinds() []CredentialKind, in the order
+// of preference for "auto".
 ```
 
 ```go
 package cred
 
-// Ref identifies one stored credential.
-type Ref struct {
-    Harness string // "claude"
-    Kind    string // "subscription"
-    Login   string // "default", or a name for a second account
-}
+type Ref struct{ Harness, Kind, Login string } // Login defaults to "default"
 
 type Secret struct {
-    Value   string    // what the proxy injects
-    Refresh string    // renewable kinds only; never leaves the host
-    Expiry  time.Time // zero when unknown
-    Meta    Meta      // non-secret, shown in messages
-}
-
-type Meta struct {
+    Value   string
     Created time.Time
-    Account string // for example an email, when the login shows one
 }
 
+// Keychain on macOS (through /usr/bin/security), FileStore for tests and
+// systems without a Keychain.
 type Store interface {
     Get(r Ref) (Secret, bool, error)
     Put(r Ref, s Secret) error
     Delete(r Ref) error
-    List() ([]Ref, error) // for `ai-box login --list`; no values
 }
+```
 
+Designed, not built: refreshable values (`Secret.Refresh`, `Expiry`), and an
+`Owner` that renews one credential under a lock across launchers.
+
+```go
 // Owner is the single renewer of one renewable credential across all
 // launchers. Current returns a value valid for at least min, and renews it
 // under a lock file in the cache folder, re-reading the store after taking
@@ -348,10 +307,10 @@ type Owner interface {
 }
 ```
 
-The proxy gets a function in place of a fixed key, `Key func(ctx) (string,
-error)`. For a static kind the function returns a value read at launch, which
-`ai-box login` can replace through the store. For a renewable kind it calls
-`Owner.Current`.
+The proxy can get a function in place of a fixed key (`Config.KeyFunc`). For a
+stored kind the launcher's function reads the store, at most every five
+seconds, so that a new `ai-box login` reaches running proxies. For a renewable
+kind it would call `Owner.Current`.
 
 ### 5.3 Renewal owner
 
@@ -412,9 +371,8 @@ credential = "subscription"     # the token from `ai-box login claude`
 Values are the adapter's kind IDs, plus two that every adapter accepts:
 
 - `auto` (the default): the first kind, in the adapter's order, whose value is
-  available. For Claude Code the order is the API key, then the subscription.
-  This matches Claude Code's own precedence and means that an
-  `ANTHROPIC_API_KEY` in the calling shell wins, as today.
+  available. For Claude Code the order is the subscription, then the API key,
+  so that API credit isn't spent while a subscription is available.
 - `none`: no proxy. The harness asks for a login inside the box (option (d)).
 
 A profile that asks for a kind whose value is missing stops the launch with a
@@ -434,18 +392,26 @@ warning: no Claude credential found; the harness will ask for a login inside the
 
 Commands:
 
-- `ai-box login <harness> [<kind>] [--name <login>] [--paste]`: obtains and
-  stores a credential. The kind defaults to the adapter's only loginable kind.
+- `ai-box login <harness> [<kind>] [--name <login>]`: obtains and stores a
+  credential. The kind defaults to the adapter's only loginable kind.
+  `--status` shows whether a token is stored, masked, with its creation date
+  and estimated end, and exits with 1 when there is none.
 - `ai-box logout <harness> [<kind>] [--name <login>]`: deletes it from the
   store. It can't revoke a `setup-token` token; the message says so.
-- `ai-box login --list`: lists stored credentials with their metadata, never
-  their values.
+
+The Keychain item has the service `ai-box: <harness> <kind>`, the account
+`<login>`, and the password `v1:<creation time as Unix seconds>:<token>`.
+`ai-box` writes it by giving `security -i` the command on standard input. The
+token therefore never appears in a process list (`-w` with a value would
+show it, and `-w` without one reads from the terminal). The login container
+is `docker run --rm -it` with no mounts and the harness's login command; ai-box
+doesn't read its output.
 
 ## 7. Failure behaviour
 
 | Situation | Behaviour |
 |---|---|
-| Upstream answers 401 to an injected subscription token | The response passes to the harness unchanged. The launcher prints the host-side message once per launch. |
+| Upstream answers 401 to an injected subscription token | The response passes to the harness unchanged. The launcher prints the host-side message once, after the box has ended, because text during the run would land in the harness's terminal. |
 | `ai-box login` runs while boxes use the old token | Running proxies read the new value on their next request. |
 | Token within 30 days of its end | Warning at every launch. |
 | Token past its end | The launch stops for `credential = "subscription"`; `auto` falls through to the next kind with a warning. |
@@ -455,10 +421,10 @@ Commands:
 
 ## 8. Changes to the existing design
 
-- `harness.Credential` becomes `harness.CredentialKind`, and `Credentials()`
-  becomes `CredentialKinds()`.
-- `credproxy.Config.Key` becomes a function, so the value can change while
-  the proxy runs. `SetKey` already covers profile changes.
+- `harness.Credential` became `harness.CredentialKind`, and `Credentials()`
+  became `CredentialKinds()`.
+- `credproxy.Config` has `KeyFunc`, so the value can change while the proxy
+  runs, and `OnUnauthorized`.
 - The Claude adapter approves the box token in `customApiKeyResponses` only
   in API-key mode.
 - A new `internal/cred` package holds the store and, later, the renewal
@@ -466,28 +432,75 @@ Commands:
 - design.md section 16 lists "the subscription login" as left out. That entry
   is replaced by a reference to this document once it is accepted.
 
-## 9. Open questions
+## 9. Decisions and open points
 
-1. **Terms.** The legal page forbids developers to "collect, store, or
-   intermediate" claude.ai session tokens. ai-box is your own tool, the token
-   is yours, and both sign-in and requests use the unmodified binary, but
-   ai-box still stores the token and its proxy inserts it. Is that acceptable
-   to you, also for other users of ai-box? If not, the subscription is limited
-   to option (d).
-2. **Account endpoints.** Does an interactive Claude Code session with
-   `CLAUDE_CODE_OAUTH_TOKEN` call `/api/oauth/profile`, `/api/oauth/usage` and
-   similar through the base URL or straight to `api.anthropic.com`? In the
-   second case the placeholder causes 401s there, and Claude Code may show a
-   warning or treat the token as revoked. This needs a test with a fake
-   upstream before the adapter is built. Intercept mode for
-   `api.anthropic.com` would resolve it.
-3. **Login capture.** Should `ai-box login claude` read the token from the
-   container's output (convenient, relies on the output format), or always
-   ask the user to paste it into a hidden prompt (robust, one more step)?
-4. **Default order.** Should `auto` prefer the API key, as Claude Code does,
-   or the subscription when both are available? The first keeps today's
-   behaviour; the second avoids spending API credit by accident.
-5. **Several accounts.** Is `login = "<name>"` per profile worth having now,
-   or is one subscription login per machine enough?
-6. **pi with a Claude subscription.** ai-box doesn't offer it. Is that the
-   right call, given that pi itself does?
+Decisions by the user:
+
+1. **Terms.** The recommended design is accepted: `ai-box login claude`
+   obtains a one-year token through `claude setup-token`, ai-box stores it in
+   the macOS Keychain under its own item, and the per-box proxy injects it. The
+   real token never enters the container.
+2. **Default order.** `credential = "auto"` prefers the subscription over the
+   API key when both are available.
+3. **Several accounts.** One subscription account for now. The store is shaped
+   so that more can be added (`Ref.Login`), and there is no selection UI.
+4. **pi.** pi is offered the API key only, not a Claude subscription.
+5. **Login capture.** The user runs `ai-box login claude`. ai-box runs the
+   unmodified `claude setup-token` in a throwaway container (`--rm`, no host
+   mounts, interactive terminal), and the user pastes the resulting token into
+   a hidden prompt in ai-box. ai-box doesn't read the token from the
+   container's output. It checks the shape loosely, stores the token, and
+   prints only a masked form. `ai-box login claude --status` shows whether a
+   token is stored and an estimate of its end. `ai-box logout claude` removes
+   it.
+
+All of section 9's decisions are implemented; the account-endpoint question
+is answered in section 10.
+
+## 10. Probe: which endpoints Claude Code calls
+
+The probe ran the Claude Code 2.1.358 binary of `ai-box-claude:2.1.358-6411333bac82`
+in short-lived containers (`--rm`, no host mounts) on an internal Docker
+network without a route out. A fake server in a second container on that
+network answered `ANTHROPIC_BASE_URL` over plain HTTP. It was also the
+container's DNS server, answered every name with its own address, and served
+HTTPS for the Anthropic hostnames with a throwaway CA that the client trusted.
+So every request, including those that bypass the base URL, reached the fake
+server. `CLAUDE_CODE_OAUTH_TOKEN` held a placeholder box token, and the fake
+server answered HTTPS requests other than `/hello` with 401, as Anthropic does
+for a token it doesn't know. Both `claude -p hi` and an interactive session
+(driven through a pty: a prompt, `/usage`, `/status`) were run.
+
+| Endpoint | Sent to | Authorization |
+|---|---|---|
+| `POST /v1/messages?beta=true` | the base URL | `Bearer` box token, `anthropic-beta` with `oauth-2025-04-20` |
+| `HEAD /api/hello` | the base URL | none |
+| `GET /api/hello` (interactive only) | `api.anthropic.com` | none |
+| `GET /v1/oauth/hello` (interactive only) | `platform.claude.com` | none |
+| `GET /api/claude_cli/bootstrap` | `api.anthropic.com` | `Bearer` box token |
+| `POST /api/eval/sdk-<id>` (feature flags) | `api.anthropic.com` | `Bearer` box token |
+| `GET /api/directory/server-urls` | `api.anthropic.com` | none |
+| `POST /api/event_logging/v2/batch` | `api.anthropic.com` | with and without the box token |
+| `GET /claude-code-releases/plugins/.../latest` (interactive only) | `downloads.claude.ai` | none |
+
+Findings:
+
+- Only inference (`/v1/messages`) and `HEAD /api/hello` follow the base URL.
+  `/api/oauth/profile` and `/api/oauth/usage` were not called at all, also not
+  by `/usage` and `/status`. `/usage` says "No usage limits to show for this
+  sign-in".
+- The other requests go straight to the real hosts. With the box token they
+  get 401 from Anthropic. Claude Code carries on: the prompt gets its answer,
+  and no warning, login screen or "token revoked" message appears in the
+  session. The box token is meaningless to Anthropic, so nothing leaks.
+- These requests are feature flags, the bootstrap data, and telemetry. Stealth
+  boxes already turn off telemetry and non-essential traffic.
+- The interactive start checks reachability of `api.anthropic.com/api/hello`
+  and `platform.claude.com/v1/oauth/hello`. With a `.claude.json` that has
+  `hasCompletedOnboarding`, a failure of that check shows no screen. Without
+  it, the onboarding screen appeared, with a connection error when `/hello`
+  returned 401. ai-box always writes `hasCompletedOnboarding` into the box's
+  `.claude.json`.
+- The base-URL mode is therefore enough for normal use, and intercept mode is
+  not needed for the subscription. Features that need the feature-flag or
+  bootstrap data from Anthropic see defaults.
