@@ -99,6 +99,7 @@ func (*Adapter) PrepareForNewAccount(s harness.Session, o harness.PrepareOptions
 		}
 		total.Removed += res.Removed
 		total.Dropped += res.Dropped
+		total.Kept += res.Kept
 	}
 	return total, nil
 }
@@ -126,6 +127,7 @@ type lineEdit struct {
 	content    []byte // new content
 	emptied    bool
 	removed    int
+	kept       int
 	uuid       string
 	parent     *string
 	isAsst     bool
@@ -144,11 +146,15 @@ func rewriteFile(path string, o harness.PrepareOptions) (harness.Prepared, bool,
 		if !bytes.Contains(line, []byte(`"thinking"`)) && !bytes.Contains(line, []byte(`"redacted_thinking"`)) &&
 			!bytes.Contains(line, []byte(`_tool_result"`)) && !bytes.Contains(line, []byte(`"server_tool_use"`)) &&
 			!bytes.Contains(line, []byte(`"citations"`)) {
+			res.Kept += countBlocks(line)
 			continue
 		}
 		if e := planLine(line); e != nil {
 			edits[i] = e
 			res.Removed += e.removed
+			res.Kept += e.kept
+		} else {
+			res.Kept += countBlocks(line)
 		}
 	}
 	if len(edits) == 0 {
@@ -279,6 +285,7 @@ func planLine(line []byte) *lineEdit {
 	}
 	e.content = append(append([]byte("["), bytes.Join(rawStrings(kept), []byte(","))...), ']')
 	e.emptied = len(kept) == 0
+	e.kept = len(kept)
 	var h struct {
 		Type   string  `json:"type"`
 		UUID   string  `json:"uuid"`
@@ -424,4 +431,21 @@ func countUUIDs(data []byte, candidates map[string]bool) uuidCounts {
 		}
 	}
 	return c
+}
+
+// countBlocks returns the number of content blocks in a record whose
+// message.content is an array, and 0 for any other line.
+func countBlocks(line []byte) int {
+	if !bytes.Contains(line, []byte(`"content":[`)) {
+		return 0
+	}
+	start, end, ok := findContent(line)
+	if !ok || line[start] != '[' {
+		return 0
+	}
+	var blocks []json.RawMessage
+	if json.Unmarshal(line[start:end], &blocks) != nil {
+		return 0
+	}
+	return len(blocks)
 }

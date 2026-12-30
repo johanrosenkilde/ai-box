@@ -491,10 +491,11 @@ const (
 
 // RewriteItem is one line of RewriteExisting's result.
 type RewriteItem struct {
-	BoxID  string
-	Title  string
-	Action string
-	Note   string
+	BoxID    string
+	Title    string
+	Action   string
+	Note     string
+	Prepared harness.Prepared
 }
 
 // RewriteExisting applies the adapter's new-account rewrite to the imported
@@ -517,51 +518,73 @@ func RewriteExisting(o Options) ([]RewriteItem, error) {
 		case o.Store.IsRunning(b.ID):
 			it.Action, it.Note = RwRunning, "box is running; stop it first"
 		default:
-			it.Action, it.Note = rewriteBox(o, b)
+			it.Action, it.Note, it.Prepared = rewriteBox(o, b)
 		}
 		items = append(items, it)
 	}
 	return items, nil
 }
 
-func rewriteBox(o Options, b *box.Box) (action, note string) {
+func rewriteBox(o Options, b *box.Box) (action, note string, prep harness.Prepared) {
 	lock, err := o.Store.Lock(b.ID)
 	if err != nil {
-		return RwRunning, "box is running; stop it first"
+		return RwRunning, "box is running; stop it first", prep
 	}
 	defer lock.Release()
 	state := o.Store.StateDir(b.ID)
 	s, ok, err := o.Adapter.Session(state)
 	if err != nil {
-		return RwFailed, err.Error()
+		return RwFailed, err.Error(), prep
 	}
 	if !ok {
-		return RwFailed, "no session found"
+		return RwFailed, "no session found", prep
 	}
-	prep, err := o.Adapter.PrepareForNewAccount(s, harness.PrepareOptions{
+	prep, err = o.Adapter.PrepareForNewAccount(s, harness.PrepareOptions{
 		StateDir: state, OriginalsDir: originalsDir(o.Store, b.ID), DryRun: o.DryRun})
 	if err != nil {
-		return RwFailed, err.Error()
+		return RwFailed, err.Error(), prep
 	}
 	if !o.DryRun {
 		if err := markRewritten(o, b.ID); err != nil {
-			return RwFailed, err.Error()
+			return RwFailed, err.Error(), prep
 		}
 	}
-	return RwRewrite, fmt.Sprintf("%d file(s), %d block(s) removed, %d record(s) dropped", prep.Files, prep.Removed, prep.Dropped)
+	return RwRewrite, "", prep
 }
 
-// PrintRewrite writes one line per box and a summary.
+// PrintRewrite writes a table with one row per box and a summary.
 func PrintRewrite(w io.Writer, items []RewriteItem, dryRun bool) {
 	n := map[string]int{}
+	var sum harness.Prepared
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(tw, "STATUS\tBOX\t%5s\t%7s\t%7s\t%7s\tTITLE / NOTE\n", "FILES", "KEPT", "REMOVED", "DROPPED")
 	for _, it := range items {
 		act := strings.ToUpper(it.Action)
 		if dryRun && it.Action == RwRewrite {
 			act = "WOULD REWRITE"
 		}
 		n[it.Action]++
-		fmt.Fprintf(w, "%s  %s  %q  %s\n", act, it.BoxID, box.DisplayTitle(it.Title), it.Note)
+		id := it.BoxID
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		p := it.Prepared
+		sum.Files += p.Files
+		sum.Kept += p.Kept
+		sum.Removed += p.Removed
+		sum.Dropped += p.Dropped
+		cells := fmt.Sprintf("%5s\t%7s\t%7s\t%7s", "-", "-", "-", "-")
+		if it.Action == RwRewrite {
+			cells = fmt.Sprintf("%5d\t%7d\t%7d\t%7d", p.Files, p.Kept, p.Removed, p.Dropped)
+		}
+		text := fmt.Sprintf("%q", box.DisplayTitle(it.Title))
+		if it.Note != "" {
+			text += "  " + it.Note
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", act, id, cells, text)
 	}
+	fmt.Fprintf(tw, "TOTAL\t\t%5d\t%7d\t%7d\t%7d\t\n", sum.Files, sum.Kept, sum.Removed, sum.Dropped)
+	tw.Flush()
 	verb := "rewritten"
 	if dryRun {
 		verb = "would rewrite"

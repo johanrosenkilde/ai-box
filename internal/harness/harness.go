@@ -232,6 +232,7 @@ type Prepared struct {
 	Files   int // files rewritten
 	Removed int // blocks removed or neutralised
 	Dropped int // records dropped
+	Kept    int // content blocks kept
 }
 
 var (

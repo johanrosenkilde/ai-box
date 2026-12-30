@@ -94,7 +94,7 @@ func TestPrepareForNewAccount(t *testing.T) {
 	}
 	// Idempotent; originals stay.
 	res, err = a.PrepareForNewAccount(s, o)
-	if err != nil || res != (harness.Prepared{}) {
+	if err != nil || res.Files != 0 || res.Removed != 0 || res.Dropped != 0 || res.Kept != 6 {
 		t.Errorf("second run %+v %v", res, err)
 	}
 	if read(t, main) != got || read(t, filepath.Join(orig, ".claude/projects/-work-x/sid.jsonl")) != om {
