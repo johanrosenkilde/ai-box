@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -155,18 +156,24 @@ func rewriteFile(path string, o harness.PrepareOptions) (harness.Prepared, bool,
 	}
 	// Decide which emptied records can be dropped.
 	dropped := map[string]*string{}
-	for i, e := range edits {
-		if !e.emptied || !e.isAsst || e.uuid == "" {
+	candidates := map[string]bool{}
+	for _, e := range edits {
+		if e.emptied && e.isAsst && e.uuid != "" {
+			candidates[e.uuid] = true
+		}
+	}
+	var counts uuidCounts
+	if len(candidates) > 0 {
+		counts = countUUIDs(data, candidates)
+	}
+	for _, e := range edits {
+		if !candidates[e.uuid] || !e.emptied || !e.isAsst {
 			continue
 		}
-		q := []byte(`"` + e.uuid + `"`)
-		total := bytes.Count(data, q)
-		own := bytes.Count(data, []byte(`"uuid":"`+e.uuid+`"`))
-		refs := bytes.Count(data, []byte(`"parentUuid":"`+e.uuid+`"`))
-		if own == 1 && total == own+refs {
+		own, refs := counts.own[e.uuid], counts.refs[e.uuid]
+		if own == 1 && counts.total[e.uuid] == own+refs {
 			e.drop = true
 			dropped[e.uuid] = e.parent
-			_ = i
 		}
 	}
 	resolve := func(u string) *string {
@@ -382,4 +389,39 @@ func writeAtomic(path string, data []byte, info os.FileInfo) error {
 		return err
 	}
 	return nil
+}
+
+// uuidCounts holds, per UUID, how often it appears quoted anywhere in a file,
+// as a record's own "uuid" and as a "parentUuid".
+type uuidCounts struct {
+	total, own, refs map[string]int
+}
+
+var (
+	keyedID = regexp.MustCompile(`"(uuid|parentUuid)":"([^"\\]{1,64})"`)
+)
+
+// countUUIDs counts how often each candidate ID appears quoted in the file,
+// in one pass for each kind of occurrence.
+func countUUIDs(data []byte, candidates map[string]bool) uuidCounts {
+	c := uuidCounts{total: map[string]int{}, own: map[string]int{}, refs: map[string]int{}}
+	// Every quote can start a candidate, so overlapping matches count the
+	// same way bytes.Count of the quoted ID does.
+	for i := 0; i < len(data); i++ {
+		if data[i] != '"' {
+			continue
+		}
+		end := bytes.IndexByte(data[i+1:min(len(data), i+66)], '"')
+		if end > 0 && candidates[string(data[i+1:i+1+end])] {
+			c.total[string(data[i+1:i+1+end])]++
+		}
+	}
+	for _, m := range keyedID.FindAllSubmatch(data, -1) {
+		if string(m[1]) == "uuid" {
+			c.own[string(m[2])]++
+		} else {
+			c.refs[string(m[2])]++
+		}
+	}
+	return c
 }
